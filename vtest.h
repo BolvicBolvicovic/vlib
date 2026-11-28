@@ -64,6 +64,7 @@
 #endif
 
 #include "c_types.h"
+#include "bits.h"
 #include "arena.h"
 #include "vlist.h"  // IWYU pragma: keep
 #include <stdio.h>  // IWYU pragma: keep
@@ -74,6 +75,8 @@
 typedef enum   VtestType   VtestType;
 typedef struct Vtest       Vtest;
 typedef struct AssertCtx   AssertCtx;
+typedef struct DeferEntry  DeferEntry;
+typedef enum   AssertFlags AssertFlags;
 typedef void (*VtestFn)(void*);
 
 /** struct Vtest!
@@ -94,19 +97,54 @@ struct Vtest
 	char*       file;
 };
 
+/*! Maximum number of pending DEFER cleanups of a single test. */
+#define VTEST_DEFER_MAX 32
+
+/** struct DeferEntry!
+ *  A cleanup registered with DEFER.
+ */
+struct DeferEntry
+{
+	VtestFn fn;
+	void*   arg;
+};
+
+/** enum AssertFlags!
+ *  State of the current test, kept in AssertCtx.flags.
+ */
+enum AssertFlags
+{
+	AssertFailed  = BIT0, /*! A failure was recorded for the current test (first one wins). */
+	AssertGuarded = BIT1, /*! Cleanups or POST_TEST are running. */
+	AssertPostRan = BIT2, /*! POST_TEST already ran for the current test. */
+};
+
 /** struct AssertCtx!
  *  Used by all ASSERT-kind macros to register the assertion and its line in the suite.
  *  The jmp_buf is used as the checkpoint before executing a test.
  *  If the test fails, the code will jump back to the checkpoint and take the failure path.
+ *  The DEFER stack is run LIFO before that jump, while the failing test's frame is alive.
+ *  guard_jmp protects the cleanups and POST_TEST: an assertion failing there jumps to it
+ *  instead of the checkpoint, so it can neither recurse nor skip the remaining cleanups.
  */
 struct AssertCtx
 {
-	jmp_buf jmpbuffer;
-	s32     line;
-	char*   assertion;
+	jmp_buf    jmpbuffer;
+	jmp_buf    guard_jmp;
+	s32        line;
+	char*      assertion;
+	u32        flags;     /*! AssertFlags of the current test. */
+	u32        ndefer;
+	DeferEntry current;
+	DeferEntry defers[VTEST_DEFER_MAX];
 };
 
 extern AssertCtx g_assert_ctx;
+
+/*! Record a failure, run the pending DEFER cleanups and jump to the runner. Used by ASSERT. */
+__attribute__((noreturn)) void vtest_fail(s32 line, char* assertion);
+/*! Push a cleanup on the DEFER stack. Used by DEFER. */
+void vtest_defer(VtestFn fn, void* arg, s32 line);
 
 #define ASSERT_VERBOSE 1
 
@@ -145,7 +183,7 @@ extern AssertCtx g_assert_ctx;
 #define TEST(name)                _TEST(name, VtestTypeTest)
 /*! Meta function run before every test */
 #define PRE_TEST()                _TEST(UNIQUE(_vtest_pretest_), VtestTypePreTest)
-/*! Meta function run after every test */
+/*! Meta function run after every test, passing or failing (a failing one has its DEFER cleanups run first). */
 #define POST_TEST()               _TEST(UNIQUE(_vtest_posttest_), VtestTypePostTest)
 /** Meta function run at the start of the suite.
  *  There are registered inputs to tests with argument.
@@ -204,6 +242,16 @@ extern AssertCtx g_assert_ctx;
 		VList_push_back(list, node);                            \
 	} while (0)
 
+/** Deferred cleanup!
+ *  Push `fn(arg)` on a LIFO stack of VTEST_DEFER_MAX entries.
+ *  The cleanups run when the test returns or, if an assertion fails, right before the
+ *  jump back to the runner, so `arg` may point to locals of the test.
+ *  A test that overflows the stack fails.
+ *  @param fn  void (*)(void*)
+ *  @param arg void*
+ */
+#define DEFER(fn, arg) vtest_defer((fn), (arg), __LINE__)
+
 #ifdef ASSERT
 #warning "Are you sure to use <assert.h>?"
 #else
@@ -212,11 +260,7 @@ extern AssertCtx g_assert_ctx;
 	do                                                \
 	{                                                 \
 		if (!(eq))                                \
-		{                                         \
-			g_assert_ctx.line      = __LINE__;\
-			g_assert_ctx.assertion = #eq;     \
-			longjmp(g_assert_ctx.jmpbuffer,1);\
-		}                                         \
+			vtest_fail(__LINE__, #eq);        \
 	} while (0)
 #endif
 
