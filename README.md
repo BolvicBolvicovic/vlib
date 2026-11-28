@@ -397,11 +397,41 @@ TEST(Serve)
 so suite level teardown is reliable. It is not given the test's locals: use `DEFER` for those.
 An assertion failing in a `POST_TEST` that runs after a failure is ignored; the first failure is the one reported.
 
+### Assertions
+
+`ASSERT(cond)`, `ASSERT_SUCCESS` and `ASSERT_FAILURE` report the failed expression.
+`ASSERT_EQ` also prints both sides, picked by its number of arguments and, with two, by the type of the first (`_Generic`).
+Each argument is evaluated exactly once.
+
+| Form | Compares | Prints on failure |
+| --- | --- | --- |
+| `ASSERT_EQ(cond)` | same as `ASSERT(cond)` | the expression |
+| `ASSERT_EQ(a, b)`, signed integers, `char` | as `long long` | both values |
+| `ASSERT_EQ(a, b)`, unsigned integers, `bool`, enums | as `unsigned long long` | both values, decimal and hexadecimal |
+| `ASSERT_EQ(a, b)`, `float`, `double` | exactly, as `double` | both values |
+| `ASSERT_EQ(a, b)`, `char*` (and `char` arrays) | `strcmp`, NULL-safe (two NULL are equal) | both strings quoted, `NULL` if so |
+| `ASSERT_EQ(a, b)`, any other pointer or array | by address | both addresses |
+| `ASSERT_EQ(a, b, n)` | `memcmp` of `n` bytes | first differing offset and both bytes |
+| `ASSERT_MSG(cond, fmt, ...)` | like `ASSERT` | the printf-style message |
+
+```
+Mem FAILED:
+In tests/foo.c at line 12: 'ASSERT_EQ(a, b, sizeof(a))'
+  first difference at offset 2 (of 4 bytes):
+  left:  0x03
+  right: 0x07
+```
+
+- To compare the contents of a non-`char` array or a struct, use the three-argument form.
+- The form is chosen by counting top-level commas, and braces do not hide a comma from the preprocessor:
+  write a compound literal argument in parentheses, `ASSERT_EQ(&p, (&(Point){ 1, 2 }), sizeof(p))`.
+- The details go to a fixed buffer (`VTEST_MSG_SIZE`, 512 bytes, truncated beyond that) without malloc, and only the
+  first failure of a test keeps them, like its line and expression.
+
 ### TODO Roadmap
 
 - Add a logger which prints based on an enum.
 - Consider tagging tests that want to execute the pre/post meta-functions.
-- Improve ASSERT feedback.
 - Filter option which would run all suites containing the user input. Same for tests.
 - Runtime controle options (i.e. `--repeat`, etc...).
 - Standard report of elapsed time. 

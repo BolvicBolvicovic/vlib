@@ -15,6 +15,7 @@
 #include "c_types.h"
 #include <stdio.h>
 #include <stdbool.h>
+#include <stdarg.h>
 #define _GNU_SOURCE
 #include <getopt.h>
 
@@ -206,6 +207,8 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
 #define TEST_FAILED(test) do {                                                                    \
 	printf("\n%s FAILED:\n", test->name);                                                     \
 	printf("In %s at line %d: '%s'\n", test->file, g_assert_ctx.line, g_assert_ctx.assertion);\
+	if (g_assert_ctx.message[0])                                                              \
+		printf("%s\n", g_assert_ctx.message);                                             \
 	} while (0)
 
 /**
@@ -273,12 +276,121 @@ vtest_defer(VtestFn fn, void* arg, s32 line)
 	g_assert_ctx.defers[g_assert_ctx.ndefer++] = (DeferEntry){ fn, arg };
 }
 
+/**
+ * Details of a failure, kept only for the first failure of the test (the one that is reported).
+ * Appends to the message, truncating when the buffer is full.
+ */
+__attribute__((format(printf, 2, 3))) static void
+vtest_detail(size_t* len, const char* fmt, ...)
+{
+	va_list ap;
+	s32     n;
+
+	if (g_assert_ctx.flags & AssertFailed || *len >= VTEST_MSG_SIZE - 1) return;
+	va_start(ap, fmt);
+	n = vsnprintf(g_assert_ctx.message + *len, VTEST_MSG_SIZE - *len, fmt, ap);
+	va_end(ap);
+	if (n < 0) return;
+	*len += (size_t)n < VTEST_MSG_SIZE - *len ? (size_t)n : VTEST_MSG_SIZE - *len - 1;
+}
+
+void
+vtest_eq_s(s32 line, char* assertion, long long a, long long b)
+{
+	size_t len = 0;
+
+	if (a == b) return;
+	vtest_detail(&len, "  left:  %lld\n  right: %lld", a, b);
+	vtest_fail(line, assertion);
+}
+
+void
+vtest_eq_u(s32 line, char* assertion, unsigned long long a, unsigned long long b)
+{
+	size_t len = 0;
+
+	if (a == b) return;
+	vtest_detail(&len, "  left:  %llu (0x%llx)\n  right: %llu (0x%llx)", a, a, b, b);
+	vtest_fail(line, assertion);
+}
+
+void
+vtest_eq_f(s32 line, char* assertion, double a, double b)
+{
+	size_t len = 0;
+
+	if (a == b) return;
+	vtest_detail(&len, "  left:  %.17g\n  right: %.17g", a, b);
+	vtest_fail(line, assertion);
+}
+
+void
+vtest_eq_str(s32 line, char* assertion, const char* a, const char* b)
+{
+	size_t len = 0;
+
+	if (a == b || (a && b && strcmp(a, b) == 0)) return;
+	vtest_detail(&len, "  left:  ");
+	if (a) vtest_detail(&len, "\"%.200s\"", a);
+	else   vtest_detail(&len, "NULL");
+	vtest_detail(&len, "\n  right: ");
+	if (b) vtest_detail(&len, "\"%.200s\"", b);
+	else   vtest_detail(&len, "NULL");
+	vtest_fail(line, assertion);
+}
+
+void
+vtest_eq_ptr(s32 line, char* assertion, const void* a, const void* b)
+{
+	size_t len = 0;
+
+	if (a == b) return;
+	vtest_detail(&len, "  left:  %p\n  right: %p", a, b);
+	vtest_fail(line, assertion);
+}
+
+void
+vtest_eq_mem(s32 line, char* assertion, const void* a, const void* b, size_t n)
+{
+	size_t    len = 0;
+	const u8* pa  = a;
+	const u8* pb  = b;
+	size_t    i   = 0;
+
+	if (n == 0 || a == b) return;
+	if (a == 0 || b == 0)
+	{
+		vtest_detail(&len, "  left:  %s\n  right: %s", a ? "non-NULL" : "NULL", b ? "non-NULL" : "NULL");
+		vtest_fail(line, assertion);
+	}
+	while (i < n && pa[i] == pb[i]) i++;
+	if (i == n) return;
+	vtest_detail(&len, "  first difference at offset %zu (of %zu bytes):\n"
+			   "  left:  0x%02x\n  right: 0x%02x", i, n, pa[i], pb[i]);
+	vtest_fail(line, assertion);
+}
+
+void
+vtest_fail_msg(s32 line, char* assertion, const char* fmt, ...)
+{
+	va_list ap;
+
+	if (!(g_assert_ctx.flags & AssertFailed))
+	{
+		va_start(ap, fmt);
+		vsnprintf(g_assert_ctx.message, VTEST_MSG_SIZE, fmt, ap);
+		va_end(ap);
+	}
+	vtest_fail(line, assertion);
+}
+
 /*! Reset the per-test state. */
 static void
 vtest_begin(void)
 {
-	g_assert_ctx.flags   = 0;
-	g_assert_ctx.ndefer  = 0;
+	g_assert_ctx.flags      = 0;
+	g_assert_ctx.ndefer     = 0;
+	g_assert_ctx.message[0] = 0;
 }
 
 /**
