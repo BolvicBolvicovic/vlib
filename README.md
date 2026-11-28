@@ -368,28 +368,65 @@ Compile and link all tests files with vtest.c
 and run the executable.
 `--help` shows the available options.
 
+### Deferred cleanup
+
+An `ASSERT` that fails jumps out of the test, so code after it never runs.
+`DEFER(fn, arg)` registers `fn(arg)` (`void (*)(void*)`) on a LIFO stack of `VTEST_DEFER_MAX` (32) entries,
+without allocating; overflowing it fails the test.
+
+```c
+static void stop_server(void* s) { server_stop(s); }
+
+TEST(Serve)
+{
+    Server server;
+    server_start(&server);
+    DEFER(stop_server, &server);   // runs even if an ASSERT below fails
+    ASSERT_SUCCESS(client_ping(&server) == 0);
+}
+```
+
+- When the test returns, the cleanups run LIFO after it.
+- When an assertion fails, they run LIFO right before the jump out of the test, while its stack frame is still alive,
+  so `arg` may point to locals of the test.
+- The stack is empty before the next test.
+- An `ASSERT` failing inside a cleanup does not recurse: the rest of the cleanups still run and only the first failure
+  of the test is reported.
+
+`POST_TEST` now also runs after a test that failed (after its cleanups, once the test frame is gone),
+so suite level teardown is reliable. It is not given the test's locals: use `DEFER` for those.
+An assertion failing in a `POST_TEST` that runs after a failure is ignored; the first failure is the one reported.
+
 ### Assertions
 
-`ASSERT(cond)`, `ASSERT_EQ`, `ASSERT_SUCCESS` and `ASSERT_FAILURE` only report the failed expression.
-The typed assertions also print both sides; each argument is evaluated exactly once.
+`ASSERT(cond)`, `ASSERT_SUCCESS` and `ASSERT_FAILURE` report the failed expression.
+`ASSERT_EQ` also prints both sides, picked by its number of arguments and, with two, by the type of the first (`_Generic`).
+Each argument is evaluated exactly once.
 
-| Macro | Compares | Prints |
+| Form | Compares | Prints on failure |
 | --- | --- | --- |
-| `ASSERT_EQ_INT(a, b)` | as `long long` | both values |
-| `ASSERT_EQ_UINT(a, b)` | as `unsigned long long` | both values, decimal and hexadecimal |
-| `ASSERT_EQ_STR(a, b)` | `strcmp`, NULL-safe (two NULL are equal) | both strings quoted, `NULL` if so |
-| `ASSERT_EQ_MEM(a, b, n)` | `memcmp` of `n` bytes | first differing offset and both bytes |
+| `ASSERT_EQ(cond)` | same as `ASSERT(cond)` | the expression |
+| `ASSERT_EQ(a, b)`, signed integers, `char` | as `long long` | both values |
+| `ASSERT_EQ(a, b)`, unsigned integers, `bool`, enums | as `unsigned long long` | both values, decimal and hexadecimal |
+| `ASSERT_EQ(a, b)`, `float`, `double` | exactly, as `double` | both values |
+| `ASSERT_EQ(a, b)`, `char*` (and `char` arrays) | `strcmp`, NULL-safe (two NULL are equal) | both strings quoted, `NULL` if so |
+| `ASSERT_EQ(a, b)`, any other pointer or array | by address | both addresses |
+| `ASSERT_EQ(a, b, n)` | `memcmp` of `n` bytes | first differing offset and both bytes |
 | `ASSERT_MSG(cond, fmt, ...)` | like `ASSERT` | the printf-style message |
 
 ```
 Mem FAILED:
-In tests/foo.c at line 12: 'ASSERT_EQ_MEM(a, b, sizeof(a))'
+In tests/foo.c at line 12: 'ASSERT_EQ(a, b, sizeof(a))'
   first difference at offset 2 (of 4 bytes):
   left:  0x03
   right: 0x07
 ```
 
-The message is formatted in a fixed buffer (`VTEST_MSG_SIZE`, 512 bytes, truncated beyond that), without malloc.
+- To compare the contents of a non-`char` array or a struct, use the three-argument form.
+- The form is chosen by counting top-level commas, and braces do not hide a comma from the preprocessor:
+  write a compound literal argument in parentheses, `ASSERT_EQ(&p, (&(Point){ 1, 2 }), sizeof(p))`.
+- The details go to a fixed buffer (`VTEST_MSG_SIZE`, 512 bytes, truncated beyond that) without malloc, and only the
+  first failure of a test keeps them, like its line and expression.
 
 ### TODO Roadmap
 

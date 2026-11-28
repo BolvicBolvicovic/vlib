@@ -111,12 +111,18 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
  * @param arg   void*
  */
 #define RUN_TEST(test, suite, arg) do {           \
+	vtest_begin();                            \
 	if (suite->VtestTypePreTest)              \
 		suite->VtestTypePreTest->func(0); \
 	test->func(arg);                          \
-	if (suite->VtestTypePostTest)             \
-		suite->VtestTypePostTest->func(0);\
+	vtest_end(suite->VtestTypePostTest);      \
 	} while (0)
+
+/**
+ * Helper to run the POST_TEST of a test that failed. Run after the jump, so it uses no test locals.
+ * @param suite Suite*
+ */
+#define RUN_POST_FAILED(suite) vtest_post_failed(suite->VtestTypePostTest)
 
 /**
  * Helper to optionnaly run the setup of a suite.
@@ -159,6 +165,7 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
 		else                                                                               \
 		{                                                                                  \
 			TEST_FAILED(test);                                                         \
+			RUN_POST_FAILED(suite);                                                    \
 		}                                                                                  \
 	}                                                                                          \
 	for (VNode* nodeTest = suite->VtestTypeTestWithArg.head; nodeTest; nodeTest=nodeTest->next)\
@@ -186,6 +193,7 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
 			else                                                                       \
 			{                                                                          \
 				TEST_FAILED_ARG(test, argi);                                       \
+				RUN_POST_FAILED(suite);                                            \
 				success = false;                                                   \
 			}                                                                          \
 		}                                                                                  \
@@ -216,23 +224,69 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
  */
 AssertCtx g_assert_ctx;
 
-/** Record the failure and jump to the runner. The message is already in g_assert_ctx. */
-__attribute__((noreturn)) static void
-vtest_throw(s32 line, char* assertion)
+/**
+ * Run fn(arg) so that an assertion failing in it comes back here instead of the runner.
+ * Only the first failure of a test is recorded.
+ * The call goes through g_assert_ctx.current: locals would be clobbered by the longjmp.
+ */
+static void
+vtest_guarded(VtestFn fn, void* arg)
 {
-	g_assert_ctx.line      = line;
-	g_assert_ctx.assertion = assertion;
+	g_assert_ctx.current = (DeferEntry){ fn, arg };
+	g_assert_ctx.flags |= AssertGuarded;
+	if (setjmp(g_assert_ctx.guard_jmp) == 0)
+		g_assert_ctx.current.fn(g_assert_ctx.current.arg);
+	g_assert_ctx.flags &= ~(u32)AssertGuarded;
+}
+
+/** Run the pending cleanups LIFO. Every one runs, even if an earlier one failed. */
+static void
+vtest_run_defers(void)
+{
+	while (g_assert_ctx.ndefer > 0)
+	{
+		DeferEntry* e = &g_assert_ctx.defers[--g_assert_ctx.ndefer];
+		vtest_guarded(e->fn, e->arg);
+	}
+}
+
+void
+vtest_fail(s32 line, char* assertion)
+{
+	if (!(g_assert_ctx.flags & AssertFailed))
+	{
+		g_assert_ctx.flags    |= AssertFailed;
+		g_assert_ctx.line      = line;
+		g_assert_ctx.assertion = assertion;
+	}
+
+	if (g_assert_ctx.flags & AssertGuarded) /*! Failing inside a cleanup or POST_TEST. */
+		longjmp(g_assert_ctx.guard_jmp, 1);
+
+	vtest_run_defers();
 	longjmp(g_assert_ctx.jmpbuffer, 1);
 }
 
-/** Append to g_assert_ctx.message, truncating when the buffer is full. */
+void
+vtest_defer(VtestFn fn, void* arg, s32 line)
+{
+	if (g_assert_ctx.ndefer == VTEST_DEFER_MAX)
+		vtest_fail(line, "DEFER: too many cleanups (VTEST_DEFER_MAX)");
+
+	g_assert_ctx.defers[g_assert_ctx.ndefer++] = (DeferEntry){ fn, arg };
+}
+
+/**
+ * Details of a failure, kept only for the first failure of the test (the one that is reported).
+ * Appends to the message, truncating when the buffer is full.
+ */
 __attribute__((format(printf, 2, 3))) static void
-vtest_msg_append(size_t* len, const char* fmt, ...)
+vtest_detail(size_t* len, const char* fmt, ...)
 {
 	va_list ap;
-	int     n;
+	s32     n;
 
-	if (*len >= VTEST_MSG_SIZE - 1) return;
+	if (g_assert_ctx.flags & AssertFailed || *len >= VTEST_MSG_SIZE - 1) return;
 	va_start(ap, fmt);
 	n = vsnprintf(g_assert_ctx.message + *len, VTEST_MSG_SIZE - *len, fmt, ap);
 	va_end(ap);
@@ -241,61 +295,79 @@ vtest_msg_append(size_t* len, const char* fmt, ...)
 }
 
 void
-vtest_fail_int(s32 line, char* assertion, long long a, long long b)
+vtest_eq_s(s32 line, char* assertion, long long a, long long b)
 {
 	size_t len = 0;
 
-	g_assert_ctx.message[0] = 0;
-	vtest_msg_append(&len, "  left:  %lld\n  right: %lld", a, b);
-	vtest_throw(line, assertion);
+	if (a == b) return;
+	vtest_detail(&len, "  left:  %lld\n  right: %lld", a, b);
+	vtest_fail(line, assertion);
 }
 
 void
-vtest_fail_uint(s32 line, char* assertion, unsigned long long a, unsigned long long b)
+vtest_eq_u(s32 line, char* assertion, unsigned long long a, unsigned long long b)
 {
 	size_t len = 0;
 
-	g_assert_ctx.message[0] = 0;
-	vtest_msg_append(&len, "  left:  %llu (0x%llx)\n  right: %llu (0x%llx)", a, a, b, b);
-	vtest_throw(line, assertion);
+	if (a == b) return;
+	vtest_detail(&len, "  left:  %llu (0x%llx)\n  right: %llu (0x%llx)", a, a, b, b);
+	vtest_fail(line, assertion);
 }
 
 void
-vtest_fail_str(s32 line, char* assertion, const char* a, const char* b)
+vtest_eq_f(s32 line, char* assertion, double a, double b)
 {
 	size_t len = 0;
 
-	g_assert_ctx.message[0] = 0;
-	vtest_msg_append(&len, "  left:  ");
-	if (a) vtest_msg_append(&len, "\"%.200s\"", a);
-	else   vtest_msg_append(&len, "NULL");
-	vtest_msg_append(&len, "\n  right: ");
-	if (b) vtest_msg_append(&len, "\"%.200s\"", b);
-	else   vtest_msg_append(&len, "NULL");
-	vtest_throw(line, assertion);
+	if (a == b) return;
+	vtest_detail(&len, "  left:  %.17g\n  right: %.17g", a, b);
+	vtest_fail(line, assertion);
 }
 
 void
-vtest_fail_mem(s32 line, char* assertion, const void* a, const void* b, size_t n)
+vtest_eq_str(s32 line, char* assertion, const char* a, const char* b)
 {
 	size_t len = 0;
 
-	g_assert_ctx.message[0] = 0;
+	if (a == b || (a && b && strcmp(a, b) == 0)) return;
+	vtest_detail(&len, "  left:  ");
+	if (a) vtest_detail(&len, "\"%.200s\"", a);
+	else   vtest_detail(&len, "NULL");
+	vtest_detail(&len, "\n  right: ");
+	if (b) vtest_detail(&len, "\"%.200s\"", b);
+	else   vtest_detail(&len, "NULL");
+	vtest_fail(line, assertion);
+}
+
+void
+vtest_eq_ptr(s32 line, char* assertion, const void* a, const void* b)
+{
+	size_t len = 0;
+
+	if (a == b) return;
+	vtest_detail(&len, "  left:  %p\n  right: %p", a, b);
+	vtest_fail(line, assertion);
+}
+
+void
+vtest_eq_mem(s32 line, char* assertion, const void* a, const void* b, size_t n)
+{
+	size_t    len = 0;
+	const u8* pa  = a;
+	const u8* pb  = b;
+	size_t    i   = 0;
+
+	if (n == 0 || a == b) return;
 	if (a == 0 || b == 0)
 	{
-		vtest_msg_append(&len, "  left:  %s\n  right: %s", a ? "non-NULL" : "NULL", b ? "non-NULL" : "NULL");
+		vtest_detail(&len, "  left:  %s\n  right: %s", a ? "non-NULL" : "NULL", b ? "non-NULL" : "NULL");
+		vtest_fail(line, assertion);
 	}
-	else
-	{
-		const u8* pa = a;
-		const u8* pb = b;
-		size_t    i  = 0;
-
-		while (i < n && pa[i] == pb[i]) i++;
-		vtest_msg_append(&len, "  first difference at offset %zu (of %zu bytes):\n"
-				       "  left:  0x%02x\n  right: 0x%02x", i, n, pa[i], pb[i]);
-	}
-	vtest_throw(line, assertion);
+	while (i < n && pa[i] == pb[i]) i++;
+	if (i == n) return;
+	vtest_detail(&len, "  first difference at offset %zu (of %zu bytes):\n"
+			   "  left:  0x%02x\n  right: 0x%02x", i, n, pa[i], pb[i]);
+	vtest_fail(line, assertion);
 }
 
 void
@@ -303,10 +375,47 @@ vtest_fail_msg(s32 line, char* assertion, const char* fmt, ...)
 {
 	va_list ap;
 
-	va_start(ap, fmt);
-	vsnprintf(g_assert_ctx.message, VTEST_MSG_SIZE, fmt, ap);
-	va_end(ap);
-	vtest_throw(line, assertion);
+	if (!(g_assert_ctx.flags & AssertFailed))
+	{
+		va_start(ap, fmt);
+		vsnprintf(g_assert_ctx.message, VTEST_MSG_SIZE, fmt, ap);
+		va_end(ap);
+	}
+	vtest_fail(line, assertion);
+}
+
+/*! Reset the per-test state. */
+static void
+vtest_begin(void)
+{
+	g_assert_ctx.flags      = 0;
+	g_assert_ctx.ndefer     = 0;
+	g_assert_ctx.message[0] = 0;
+}
+
+/**
+ * Normal end of a test: run the cleanups, then POST_TEST.
+ * A failure in either takes the usual failure path.
+ */
+static void
+vtest_end(Vtest* post)
+{
+	vtest_run_defers();
+	if (g_assert_ctx.flags & AssertFailed) /*! A cleanup failed: POST_TEST runs on the failure path. */
+		longjmp(g_assert_ctx.jmpbuffer, 1);
+	g_assert_ctx.flags |= AssertPostRan;
+	if (post)
+		vtest_guarded(post->func, 0);
+	if (g_assert_ctx.flags & AssertFailed)
+		longjmp(g_assert_ctx.jmpbuffer, 1);
+}
+
+/** Failure path: the cleanups already ran, POST_TEST still must. Its own failures are ignored. */
+static void
+vtest_post_failed(Vtest* post)
+{
+	if (post && !(g_assert_ctx.flags & AssertPostRan))
+		vtest_guarded(post->func, 0);
 }
 
 /**
@@ -554,6 +663,7 @@ _TEST_LIST
 		else
 		{
 			TEST_FAILED(test);
+			RUN_POST_FAILED(suite);
 			RUN_TEARDOWN_SUITE(suite);
 			return 1;
 		}
@@ -575,6 +685,7 @@ _TEST_LIST
 			else
 			{
 				TEST_FAILED_ARG(test, argi);
+				RUN_POST_FAILED(suite);
 				result = 1;
 			}
 		}
