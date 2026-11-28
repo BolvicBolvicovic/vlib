@@ -368,6 +368,35 @@ Compile and link all tests files with vtest.c
 and run the executable.
 `--help` shows the available options.
 
+### Deferred cleanup
+
+An `ASSERT` that fails jumps out of the test, so code after it never runs.
+`DEFER(fn, arg)` registers `fn(arg)` (`void (*)(void*)`) on a LIFO stack of `VTEST_DEFER_MAX` (32) entries,
+without allocating; overflowing it fails the test.
+
+```c
+static void stop_server(void* s) { server_stop(s); }
+
+TEST(Serve)
+{
+    Server server;
+    server_start(&server);
+    DEFER(stop_server, &server);   // runs even if an ASSERT below fails
+    ASSERT_SUCCESS(client_ping(&server) == 0);
+}
+```
+
+- When the test returns, the cleanups run LIFO after it.
+- When an assertion fails, they run LIFO right before the jump out of the test, while its stack frame is still alive,
+  so `arg` may point to locals of the test.
+- The stack is empty before the next test.
+- An `ASSERT` failing inside a cleanup does not recurse: the rest of the cleanups still run and only the first failure
+  of the test is reported.
+
+`POST_TEST` now also runs after a test that failed (after its cleanups, once the test frame is gone),
+so suite level teardown is reliable. It is not given the test's locals: use `DEFER` for those.
+An assertion failing in a `POST_TEST` that runs after a failure is ignored; the first failure is the one reported.
+
 ### TODO Roadmap
 
 - Add a logger which prints based on an enum.

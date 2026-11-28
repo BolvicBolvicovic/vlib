@@ -110,12 +110,18 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
  * @param arg   void*
  */
 #define RUN_TEST(test, suite, arg) do {           \
+	vtest_begin();                            \
 	if (suite->VtestTypePreTest)              \
 		suite->VtestTypePreTest->func(0); \
 	test->func(arg);                          \
-	if (suite->VtestTypePostTest)             \
-		suite->VtestTypePostTest->func(0);\
+	vtest_end(suite->VtestTypePostTest);      \
 	} while (0)
+
+/**
+ * Helper to run the POST_TEST of a test that failed. Run after the jump, so it uses no test locals.
+ * @param suite Suite*
+ */
+#define RUN_POST_FAILED(suite) vtest_post_failed(suite->VtestTypePostTest)
 
 /**
  * Helper to optionnaly run the setup of a suite.
@@ -158,6 +164,7 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
 		else                                                                               \
 		{                                                                                  \
 			TEST_FAILED(test);                                                         \
+			RUN_POST_FAILED(suite);                                                    \
 		}                                                                                  \
 	}                                                                                          \
 	for (VNode* nodeTest = suite->VtestTypeTestWithArg.head; nodeTest; nodeTest=nodeTest->next)\
@@ -185,6 +192,7 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
 			else                                                                       \
 			{                                                                          \
 				TEST_FAILED_ARG(test, argi);                                       \
+				RUN_POST_FAILED(suite);                                            \
 				success = false;                                                   \
 			}                                                                          \
 		}                                                                                  \
@@ -212,6 +220,91 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
  * WARNING: Valid only as long as the framework is single-threaded.
  */
 AssertCtx g_assert_ctx;
+
+/**
+ * Run fn(arg) so that an assertion failing in it comes back here instead of the runner.
+ * Only the first failure of a test is recorded.
+ * The call goes through g_assert_ctx.current: locals would be clobbered by the longjmp.
+ */
+static void
+vtest_guarded(VtestFn fn, void* arg)
+{
+	g_assert_ctx.current = (DeferEntry){ fn, arg };
+	g_assert_ctx.guarded = 1;
+	if (setjmp(g_assert_ctx.guard_jmp) == 0)
+		g_assert_ctx.current.fn(g_assert_ctx.current.arg);
+	g_assert_ctx.guarded = 0;
+}
+
+/** Run the pending cleanups LIFO. Every one runs, even if an earlier one failed. */
+static void
+vtest_run_defers(void)
+{
+	while (g_assert_ctx.ndefer > 0)
+	{
+		DeferEntry* e = &g_assert_ctx.defers[--g_assert_ctx.ndefer];
+		vtest_guarded(e->fn, e->arg);
+	}
+}
+
+void
+vtest_fail(s32 line, char* assertion)
+{
+	if (g_assert_ctx.failed == 0)
+	{
+		g_assert_ctx.failed    = 1;
+		g_assert_ctx.line      = line;
+		g_assert_ctx.assertion = assertion;
+	}
+
+	if (g_assert_ctx.guarded) /*! Failing inside a cleanup or POST_TEST. */
+		longjmp(g_assert_ctx.guard_jmp, 1);
+
+	vtest_run_defers();
+	longjmp(g_assert_ctx.jmpbuffer, 1);
+}
+
+void
+vtest_defer(VtestFn fn, void* arg, s32 line)
+{
+	if (g_assert_ctx.ndefer == VTEST_DEFER_MAX)
+		vtest_fail(line, "DEFER: too many cleanups (VTEST_DEFER_MAX)");
+
+	g_assert_ctx.defers[g_assert_ctx.ndefer++] = (DeferEntry){ fn, arg };
+}
+
+/*! Reset the per-test state. */
+static void
+vtest_begin(void)
+{
+	g_assert_ctx.failed  = 0;
+	g_assert_ctx.guarded = 0;
+	g_assert_ctx.ndefer  = 0;
+}
+
+/**
+ * Normal end of a test: run the cleanups, then POST_TEST.
+ * A failure in either takes the usual failure path.
+ */
+static void
+vtest_end(Vtest* post)
+{
+	vtest_run_defers();
+	if (g_assert_ctx.failed) /*! A cleanup failed: POST_TEST runs on the failure path. */
+		longjmp(g_assert_ctx.jmpbuffer, 1);
+	if (post)
+		vtest_guarded(post->func, 0);
+	if (g_assert_ctx.failed)
+		longjmp(g_assert_ctx.jmpbuffer, 1);
+}
+
+/** Failure path: the cleanups already ran, POST_TEST still must. Its own failures are ignored. */
+static void
+vtest_post_failed(Vtest* post)
+{
+	if (post)
+		vtest_guarded(post->func, 0);
+}
 
 /**
  * X macro to define the section guard.
@@ -458,6 +551,7 @@ _TEST_LIST
 		else
 		{
 			TEST_FAILED(test);
+			RUN_POST_FAILED(suite);
 			RUN_TEARDOWN_SUITE(suite);
 			return 1;
 		}
@@ -479,6 +573,7 @@ _TEST_LIST
 			else
 			{
 				TEST_FAILED_ARG(test, argi);
+				RUN_POST_FAILED(suite);
 				result = 1;
 			}
 		}
