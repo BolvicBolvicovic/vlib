@@ -368,6 +368,11 @@ Compile and link all tests files with vtest.c
 and run the executable.
 `--help` shows the available options.
 
+The exit status is 1 if any test failed (for a test with arguments, any of its arguments) and 0 otherwise,
+whether the run covers everything, a suite (`-s`) or a single test (`-t`).
+Wrappers and CI can rely on it instead of parsing the output.
+`--help` and usage errors also exit with 1.
+
 ### Deferred cleanup
 
 An `ASSERT` that fails jumps out of the test, so code after it never runs.

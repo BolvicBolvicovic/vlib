@@ -148,9 +148,10 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
  * @param suite           Suite*
  * @param suiteTestsCount u32      Count of both tests and tests with args.
  * @param successCount    u32      Count of total successful tests.
+ * @param failedCount     u32      Count of failed tests (a test with args fails once if any arg fails).
  * @param flags           OptFlags Flags containing verbose.
  */
-#define RUN_SUITE(suite, suiteTestsCount, successCount, flags) do {                                \
+#define RUN_SUITE(suite, suiteTestsCount, successCount, failedCount, flags) do {                   \
 	if (flags & OptVerbose)                                                                    \
 		printf("\nRunning %d tests for suite %s\n", suiteTestsCount, suite->file);         \
 	for (VNode* nodeTest = suite->VtestTypeTest.head; nodeTest; nodeTest=nodeTest->next)       \
@@ -165,6 +166,7 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
 		else                                                                               \
 		{                                                                                  \
 			TEST_FAILED(test);                                                         \
+			failedCount++;                                                             \
 			RUN_POST_FAILED(suite);                                                    \
 		}                                                                                  \
 	}                                                                                          \
@@ -198,6 +200,7 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
 			}                                                                          \
 		}                                                                                  \
 		successCount += success;                                                           \
+		failedCount  += !success;                                                          \
 	} } while (0)
 
 /**
@@ -447,6 +450,7 @@ _TEST_LIST
 	arena_t*  arena        = ARENA_ALLOC();
 	SuiteHM*  suites       = SuiteHM_new(arena, SUITES_CAPACITY);
 	u32       successCount = 0;
+	u32       failedCount  = 0;
 	const u32 testsCount   = countVtestTypeTest + countVtestTypeTestWithArg - 2; // -2 for guards
 	char*     suiteFile    = 0;
 	Suite*    suite        = 0;
@@ -698,13 +702,13 @@ run_suite:;
 	
 	u32   suiteTestsCount = suite->VtestTypeTest.size + suite->VtestTypeTestWithArg.size;
 
-	RUN_SUITE(suite, suiteTestsCount, successCount, flags);
+	RUN_SUITE(suite, suiteTestsCount, successCount, failedCount, flags);
 	RUN_TEARDOWN_SUITE(suite);
 	
 	if (flags & OptVerbose)
 		printf("\nSuccessful tests: %u/%u\n", successCount, suiteTestsCount);
 	
-	return 0;
+	return failedCount != 0;
 
 // -- CLI END --
 
@@ -724,7 +728,7 @@ skip_cli:;
 		arena_temp_t tmp             = arena_temp_begin(arena);
 
 		RUN_SETUP_SUITE(suite, arena);
-		RUN_SUITE(suite, suiteTestsCount, successCount, flags);
+		RUN_SUITE(suite, suiteTestsCount, successCount, failedCount, flags);
 		RUN_TEARDOWN_SUITE(suite);
 
 		arena_temp_end(tmp);
@@ -736,5 +740,5 @@ skip_cli:;
 		printf("--- VTEST DONE ---\n");
 	}
 
-	return 0;
+	return failedCount != 0;
 }
