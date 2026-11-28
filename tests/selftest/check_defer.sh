@@ -3,8 +3,10 @@
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 bin=$(mktemp)
-trap 'rm -f "$bin"' EXIT
+post=$(mktemp)
+trap 'rm -f "$bin" "$post"' EXIT
 ${CC:-gcc} -Wall -Wextra -Werror -I. tests/selftest/defer_fail.c vtest.c -o "$bin" || exit 1
+${CC:-gcc} -Wall -Wextra -Werror -I. tests/selftest/post_fail.c vtest.c -o "$post" || exit 1
 rc=0
 expect() # test, pattern (extended grep, on the squashed output)
 {
@@ -16,4 +18,9 @@ expect FailingTest 'CLEANUP third CLEANUP local CLEANUP first FailingTest FAILED
 expect FailingCleanup 'CLEANUP inner CLEANUP bad CLEANUP outer FailingCleanup FAILED.*cleanup assertion.* POST_TEST $'
 expect FailingTestAndCleanup 'CLEANUP last CLEANUP bad FailingTestAndCleanup FAILED.*test assertion.* POST_TEST $'
 expect Overflow 'Overflow FAILED.*DEFER: too many cleanups'
+# A failing POST_TEST fails the test and runs once.
+out=$("$post" -s tests/selftest/post_fail.c -t PassingTestFailingPost | tr '\n' ' ' | tr -s ' ')
+echo "$out" | grep -Eq '^POST_TEST PassingTestFailingPost FAILED.*post assertion.*$' &&
+    [ "$(echo "$out" | grep -o POST_TEST: -c)$(echo "$out" | grep -o 'POST_TEST ' | wc -l)" = "01" ] &&
+    echo "ok   PassingTestFailingPost" || { echo "FAIL PassingTestFailingPost: $out"; rc=1; }
 exit $rc

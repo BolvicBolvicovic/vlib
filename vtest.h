@@ -123,6 +123,7 @@ struct AssertCtx
 	char*      assertion;
 	s32        failed;    /*! A failure was recorded for the current test (first one wins). */
 	s32        guarded;   /*! Cleanups or POST_TEST are running. */
+	s32        post_ran;  /*! POST_TEST already ran for the current test. */
 	u32        ndefer;
 	DeferEntry current;
 	DeferEntry defers[VTEST_DEFER_MAX];

@@ -280,6 +280,7 @@ vtest_begin(void)
 	g_assert_ctx.failed  = 0;
 	g_assert_ctx.guarded = 0;
 	g_assert_ctx.ndefer  = 0;
+	g_assert_ctx.post_ran = 0;
 }
 
 /**
@@ -292,6 +293,7 @@ vtest_end(Vtest* post)
 	vtest_run_defers();
 	if (g_assert_ctx.failed) /*! A cleanup failed: POST_TEST runs on the failure path. */
 		longjmp(g_assert_ctx.jmpbuffer, 1);
+	g_assert_ctx.post_ran = 1;
 	if (post)
 		vtest_guarded(post->func, 0);
 	if (g_assert_ctx.failed)
@@ -302,7 +304,7 @@ vtest_end(Vtest* post)
 static void
 vtest_post_failed(Vtest* post)
 {
-	if (post)
+	if (post && !g_assert_ctx.post_ran)
 		vtest_guarded(post->func, 0);
 }
 
