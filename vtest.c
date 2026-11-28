@@ -230,10 +230,10 @@ static void
 vtest_guarded(VtestFn fn, void* arg)
 {
 	g_assert_ctx.current = (DeferEntry){ fn, arg };
-	g_assert_ctx.guarded = 1;
+	g_assert_ctx.flags |= AssertGuarded;
 	if (setjmp(g_assert_ctx.guard_jmp) == 0)
 		g_assert_ctx.current.fn(g_assert_ctx.current.arg);
-	g_assert_ctx.guarded = 0;
+	g_assert_ctx.flags &= ~(u32)AssertGuarded;
 }
 
 /** Run the pending cleanups LIFO. Every one runs, even if an earlier one failed. */
@@ -250,14 +250,14 @@ vtest_run_defers(void)
 void
 vtest_fail(s32 line, char* assertion)
 {
-	if (g_assert_ctx.failed == 0)
+	if (!(g_assert_ctx.flags & AssertFailed))
 	{
-		g_assert_ctx.failed    = 1;
+		g_assert_ctx.flags    |= AssertFailed;
 		g_assert_ctx.line      = line;
 		g_assert_ctx.assertion = assertion;
 	}
 
-	if (g_assert_ctx.guarded) /*! Failing inside a cleanup or POST_TEST. */
+	if (g_assert_ctx.flags & AssertGuarded) /*! Failing inside a cleanup or POST_TEST. */
 		longjmp(g_assert_ctx.guard_jmp, 1);
 
 	vtest_run_defers();
@@ -277,10 +277,8 @@ vtest_defer(VtestFn fn, void* arg, s32 line)
 static void
 vtest_begin(void)
 {
-	g_assert_ctx.failed  = 0;
-	g_assert_ctx.guarded = 0;
+	g_assert_ctx.flags   = 0;
 	g_assert_ctx.ndefer  = 0;
-	g_assert_ctx.post_ran = 0;
 }
 
 /**
@@ -291,12 +289,12 @@ static void
 vtest_end(Vtest* post)
 {
 	vtest_run_defers();
-	if (g_assert_ctx.failed) /*! A cleanup failed: POST_TEST runs on the failure path. */
+	if (g_assert_ctx.flags & AssertFailed) /*! A cleanup failed: POST_TEST runs on the failure path. */
 		longjmp(g_assert_ctx.jmpbuffer, 1);
-	g_assert_ctx.post_ran = 1;
+	g_assert_ctx.flags |= AssertPostRan;
 	if (post)
 		vtest_guarded(post->func, 0);
-	if (g_assert_ctx.failed)
+	if (g_assert_ctx.flags & AssertFailed)
 		longjmp(g_assert_ctx.jmpbuffer, 1);
 }
 
@@ -304,7 +302,7 @@ vtest_end(Vtest* post)
 static void
 vtest_post_failed(Vtest* post)
 {
-	if (post && !g_assert_ctx.post_ran)
+	if (post && !(g_assert_ctx.flags & AssertPostRan))
 		vtest_guarded(post->func, 0);
 }
 

@@ -64,6 +64,7 @@
 #endif
 
 #include "c_types.h"
+#include "bits.h"
 #include "arena.h"
 #include "vlist.h"  // IWYU pragma: keep
 #include <stdio.h>  // IWYU pragma: keep
@@ -75,6 +76,7 @@ typedef enum   VtestType   VtestType;
 typedef struct Vtest       Vtest;
 typedef struct AssertCtx   AssertCtx;
 typedef struct DeferEntry  DeferEntry;
+typedef enum   AssertFlags AssertFlags;
 typedef void (*VtestFn)(void*);
 
 /** struct Vtest!
@@ -107,6 +109,16 @@ struct DeferEntry
 	void*   arg;
 };
 
+/** enum AssertFlags!
+ *  State of the current test, kept in AssertCtx.flags.
+ */
+enum AssertFlags
+{
+	AssertFailed  = BIT0, /*! A failure was recorded for the current test (first one wins). */
+	AssertGuarded = BIT1, /*! Cleanups or POST_TEST are running. */
+	AssertPostRan = BIT2, /*! POST_TEST already ran for the current test. */
+};
+
 /** struct AssertCtx!
  *  Used by all ASSERT-kind macros to register the assertion and its line in the suite.
  *  The jmp_buf is used as the checkpoint before executing a test.
@@ -121,9 +133,7 @@ struct AssertCtx
 	jmp_buf    guard_jmp;
 	s32        line;
 	char*      assertion;
-	s32        failed;    /*! A failure was recorded for the current test (first one wins). */
-	s32        guarded;   /*! Cleanups or POST_TEST are running. */
-	s32        post_ran;  /*! POST_TEST already ran for the current test. */
+	u32        flags;     /*! AssertFlags of the current test. */
 	u32        ndefer;
 	DeferEntry current;
 	DeferEntry defers[VTEST_DEFER_MAX];
