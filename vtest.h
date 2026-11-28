@@ -68,6 +68,7 @@
 #include "vlist.h"  // IWYU pragma: keep
 #include <stdio.h>  // IWYU pragma: keep
 #include <string.h> // IWYU pragma: keep
+#include <stddef.h>
 #include <setjmp.h>
 #include <immintrin.h>
 
@@ -94,6 +95,9 @@ struct Vtest
 	char*       file;
 };
 
+/*! Size of the buffer holding the detail message of a failed assertion. Longer messages are truncated. */
+#define VTEST_MSG_SIZE 512
+
 /** struct AssertCtx!
  *  Used by all ASSERT-kind macros to register the assertion and its line in the suite.
  *  The jmp_buf is used as the checkpoint before executing a test.
@@ -104,9 +108,22 @@ struct AssertCtx
 	jmp_buf jmpbuffer;
 	s32     line;
 	char*   assertion;
+	char    message[VTEST_MSG_SIZE]; /*! Details printed after the assertion, empty if none. */
 };
 
 extern AssertCtx g_assert_ctx;
+
+/*! Fail with both sides of ASSERT_EQ_INT. Does not return. */
+__attribute__((noreturn)) void vtest_fail_int(s32 line, char* assertion, long long a, long long b);
+/*! Fail with both sides of ASSERT_EQ_UINT. Does not return. */
+__attribute__((noreturn)) void vtest_fail_uint(s32 line, char* assertion, unsigned long long a, unsigned long long b);
+/*! Fail with both sides of ASSERT_EQ_STR. Does not return. */
+__attribute__((noreturn)) void vtest_fail_str(s32 line, char* assertion, const char* a, const char* b);
+/*! Fail with the first difference of ASSERT_EQ_MEM. Does not return. */
+__attribute__((noreturn)) void vtest_fail_mem(s32 line, char* assertion, const void* a, const void* b, size_t n);
+/*! Fail with a printf-style message (ASSERT_MSG). Does not return. */
+__attribute__((noreturn, format(printf, 3, 4)))
+void vtest_fail_msg(s32 line, char* assertion, const char* fmt, ...);
 
 #define ASSERT_VERBOSE 1
 
@@ -215,6 +232,7 @@ extern AssertCtx g_assert_ctx;
 		{                                         \
 			g_assert_ctx.line      = __LINE__;\
 			g_assert_ctx.assertion = #eq;     \
+			g_assert_ctx.message[0] = 0;      \
 			longjmp(g_assert_ctx.jmpbuffer,1);\
 		}                                         \
 	} while (0)
@@ -228,6 +246,59 @@ extern AssertCtx g_assert_ctx;
 
 /*! More specific name for should fail assertions */
 #define ASSERT_FAILURE(eq) ASSERT(!(eq))
+
+/** Typed assertions!
+ *  They print both sides on failure. Each argument is evaluated exactly once.
+ */
+
+/*! Equal as `long long`, prints both values. */
+#define ASSERT_EQ_INT(a, b)                                              \
+	do                                                               \
+	{                                                                \
+		long long vtest_a_ = (a);                                \
+		long long vtest_b_ = (b);                                \
+		if (vtest_a_ != vtest_b_)                                \
+			vtest_fail_int(__LINE__, "ASSERT_EQ_INT(" #a ", " #b ")", vtest_a_, vtest_b_);\
+	} while (0)
+
+/*! Equal as `unsigned long long`, prints both values in decimal and hexadecimal. */
+#define ASSERT_EQ_UINT(a, b)                                             \
+	do                                                               \
+	{                                                                \
+		unsigned long long vtest_a_ = (a);                       \
+		unsigned long long vtest_b_ = (b);                       \
+		if (vtest_a_ != vtest_b_)                                \
+			vtest_fail_uint(__LINE__, "ASSERT_EQ_UINT(" #a ", " #b ")", vtest_a_, vtest_b_);\
+	} while (0)
+
+/*! Equal C strings (`strcmp`), NULL-safe: two NULL are equal, NULL differs from any string. Prints both quoted. */
+#define ASSERT_EQ_STR(a, b)                                              \
+	do                                                               \
+	{                                                                \
+		const char* vtest_a_ = (a);                              \
+		const char* vtest_b_ = (b);                              \
+		if (vtest_a_ == 0 || vtest_b_ == 0 ? vtest_a_ != vtest_b_ : strcmp(vtest_a_, vtest_b_) != 0)\
+			vtest_fail_str(__LINE__, "ASSERT_EQ_STR(" #a ", " #b ")", vtest_a_, vtest_b_);\
+	} while (0)
+
+/*! Equal `n` bytes (`memcmp`). Prints the first differing offset and both bytes. */
+#define ASSERT_EQ_MEM(a, b, n)                                           \
+	do                                                               \
+	{                                                                \
+		const void* vtest_a_ = (a);                              \
+		const void* vtest_b_ = (b);                              \
+		size_t      vtest_n_ = (n);                              \
+		if (vtest_n_ != 0 && (vtest_a_ == 0 || vtest_b_ == 0 ? vtest_a_ != vtest_b_ : memcmp(vtest_a_, vtest_b_, vtest_n_) != 0))\
+			vtest_fail_mem(__LINE__, "ASSERT_EQ_MEM(" #a ", " #b ", " #n ")", vtest_a_, vtest_b_, vtest_n_);\
+	} while (0)
+
+/*! Same as ASSERT with a printf-style message printed on failure. The message is only evaluated on failure. */
+#define ASSERT_MSG(cond, ...)                                            \
+	do                                                               \
+	{                                                                \
+		if (!(cond))                                             \
+			vtest_fail_msg(__LINE__, #cond, __VA_ARGS__);    \
+	} while (0)
 
 /*! Assertion routine for running a test in a maximum amount of cycles start */
 #define ASSERT_CLOCK_START(name)\

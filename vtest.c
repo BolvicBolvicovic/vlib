@@ -15,6 +15,7 @@
 #include "c_types.h"
 #include <stdio.h>
 #include <stdbool.h>
+#include <stdarg.h>
 #define _GNU_SOURCE
 #include <getopt.h>
 
@@ -198,6 +199,8 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
 #define TEST_FAILED(test) do {                                                                    \
 	printf("\n%s FAILED:\n", test->name);                                                     \
 	printf("In %s at line %d: '%s'\n", test->file, g_assert_ctx.line, g_assert_ctx.assertion);\
+	if (g_assert_ctx.message[0])                                                              \
+		printf("%s\n", g_assert_ctx.message);                                             \
 	} while (0)
 
 /**
@@ -212,6 +215,99 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
  * WARNING: Valid only as long as the framework is single-threaded.
  */
 AssertCtx g_assert_ctx;
+
+/** Record the failure and jump to the runner. The message is already in g_assert_ctx. */
+__attribute__((noreturn)) static void
+vtest_throw(s32 line, char* assertion)
+{
+	g_assert_ctx.line      = line;
+	g_assert_ctx.assertion = assertion;
+	longjmp(g_assert_ctx.jmpbuffer, 1);
+}
+
+/** Append to g_assert_ctx.message, truncating when the buffer is full. */
+__attribute__((format(printf, 2, 3))) static void
+vtest_msg_append(size_t* len, const char* fmt, ...)
+{
+	va_list ap;
+	int     n;
+
+	if (*len >= VTEST_MSG_SIZE - 1) return;
+	va_start(ap, fmt);
+	n = vsnprintf(g_assert_ctx.message + *len, VTEST_MSG_SIZE - *len, fmt, ap);
+	va_end(ap);
+	if (n < 0) return;
+	*len += (size_t)n < VTEST_MSG_SIZE - *len ? (size_t)n : VTEST_MSG_SIZE - *len - 1;
+}
+
+void
+vtest_fail_int(s32 line, char* assertion, long long a, long long b)
+{
+	size_t len = 0;
+
+	g_assert_ctx.message[0] = 0;
+	vtest_msg_append(&len, "  left:  %lld\n  right: %lld", a, b);
+	vtest_throw(line, assertion);
+}
+
+void
+vtest_fail_uint(s32 line, char* assertion, unsigned long long a, unsigned long long b)
+{
+	size_t len = 0;
+
+	g_assert_ctx.message[0] = 0;
+	vtest_msg_append(&len, "  left:  %llu (0x%llx)\n  right: %llu (0x%llx)", a, a, b, b);
+	vtest_throw(line, assertion);
+}
+
+void
+vtest_fail_str(s32 line, char* assertion, const char* a, const char* b)
+{
+	size_t len = 0;
+
+	g_assert_ctx.message[0] = 0;
+	vtest_msg_append(&len, "  left:  ");
+	if (a) vtest_msg_append(&len, "\"%.200s\"", a);
+	else   vtest_msg_append(&len, "NULL");
+	vtest_msg_append(&len, "\n  right: ");
+	if (b) vtest_msg_append(&len, "\"%.200s\"", b);
+	else   vtest_msg_append(&len, "NULL");
+	vtest_throw(line, assertion);
+}
+
+void
+vtest_fail_mem(s32 line, char* assertion, const void* a, const void* b, size_t n)
+{
+	size_t len = 0;
+
+	g_assert_ctx.message[0] = 0;
+	if (a == 0 || b == 0)
+	{
+		vtest_msg_append(&len, "  left:  %s\n  right: %s", a ? "non-NULL" : "NULL", b ? "non-NULL" : "NULL");
+	}
+	else
+	{
+		const u8* pa = a;
+		const u8* pb = b;
+		size_t    i  = 0;
+
+		while (i < n && pa[i] == pb[i]) i++;
+		vtest_msg_append(&len, "  first difference at offset %zu (of %zu bytes):\n"
+				       "  left:  0x%02x\n  right: 0x%02x", i, n, pa[i], pb[i]);
+	}
+	vtest_throw(line, assertion);
+}
+
+void
+vtest_fail_msg(s32 line, char* assertion, const char* fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(g_assert_ctx.message, VTEST_MSG_SIZE, fmt, ap);
+	va_end(ap);
+	vtest_throw(line, assertion);
+}
 
 /**
  * X macro to define the section guard.

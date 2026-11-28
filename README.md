@@ -368,11 +368,33 @@ Compile and link all tests files with vtest.c
 and run the executable.
 `--help` shows the available options.
 
+### Assertions
+
+`ASSERT(cond)`, `ASSERT_EQ`, `ASSERT_SUCCESS` and `ASSERT_FAILURE` only report the failed expression.
+The typed assertions also print both sides; each argument is evaluated exactly once.
+
+| Macro | Compares | Prints |
+| --- | --- | --- |
+| `ASSERT_EQ_INT(a, b)` | as `long long` | both values |
+| `ASSERT_EQ_UINT(a, b)` | as `unsigned long long` | both values, decimal and hexadecimal |
+| `ASSERT_EQ_STR(a, b)` | `strcmp`, NULL-safe (two NULL are equal) | both strings quoted, `NULL` if so |
+| `ASSERT_EQ_MEM(a, b, n)` | `memcmp` of `n` bytes | first differing offset and both bytes |
+| `ASSERT_MSG(cond, fmt, ...)` | like `ASSERT` | the printf-style message |
+
+```
+Mem FAILED:
+In tests/foo.c at line 12: 'ASSERT_EQ_MEM(a, b, sizeof(a))'
+  first difference at offset 2 (of 4 bytes):
+  left:  0x03
+  right: 0x07
+```
+
+The message is formatted in a fixed buffer (`VTEST_MSG_SIZE`, 512 bytes, truncated beyond that), without malloc.
+
 ### TODO Roadmap
 
 - Add a logger which prints based on an enum.
 - Consider tagging tests that want to execute the pre/post meta-functions.
-- Improve ASSERT feedback.
 - Filter option which would run all suites containing the user input. Same for tests.
 - Runtime controle options (i.e. `--repeat`, etc...).
 - Standard report of elapsed time. 
