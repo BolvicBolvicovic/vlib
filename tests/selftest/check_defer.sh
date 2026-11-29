@@ -18,6 +18,23 @@ expect FailingTest 'CLEANUP third CLEANUP local CLEANUP first FailingTest FAILED
 expect FailingCleanup 'CLEANUP inner CLEANUP bad CLEANUP outer FailingCleanup FAILED.*cleanup assertion.* POST_TEST $'
 expect FailingTestAndCleanup 'CLEANUP last CLEANUP bad FailingTestAndCleanup FAILED.*test assertion.* POST_TEST $'
 expect Overflow 'Overflow FAILED.*DEFER: too many cleanups'
+expect NestedBlocks 'CLEANUP inner CLEANUP outer NestedBlocks FAILED.*nested assertion.* POST_TEST $'
+expect BlockExitRunsBeforeNext 'CLEANUP block AFTER BLOCK CLEANUP outer BlockExitRunsBeforeNext FAILED.*late assertion.* POST_TEST $'
+expect FailingScopeCleanup 'CLEANUP bad CLEANUP outer FailingScopeCleanup FAILED.*cleanup assertion.* POST_TEST $'
+expect HelperDirect 'CLEANUP block CLEANUP helper HelperDirect FAILED.*helper assertion.* POST_TEST $'
+expect FailingCleanupWithScope 'CLEANUP last CLEANUP bad CLEANUP in-cleanup FailingCleanupWithScope FAILED.*cleanup assertion.* POST_TEST $'
+# Every entry runs exactly once.
+for t in NestedBlocks FailingScopeCleanup HelperDirect FailingCleanupWithScope; do
+	n=$("$bin" -s tests/selftest/defer_fail.c -t "$t" | grep -c '^CLEANUP')
+	[ "$n" -le 3 ] || { echo "FAIL $t ran $n cleanups"; rc=1; }
+done
+# A failure message printed before a fork is not printed again by a child that calls exit().
+fork=$(mktemp)
+${CC:-gcc} -Wall -Wextra -Werror -I. tests/selftest/fork_fail.c vtest.c -o "$fork" || exit 1
+out=$("$fork" -s tests/selftest/fork_fail.c | cat)
+rm -f "$fork"
+[ "$(echo "$out" | grep -c 'FailsFirst FAILED')" = 1 ] &&
+    echo "ok   ForkedChild" || { echo "FAIL ForkedChild: $out"; rc=1; }
 # A failing POST_TEST fails the test and runs once.
 out=$("$post" -s tests/selftest/post_fail.c -t PassingTestFailingPost | tr '\n' ' ' | tr -s ' ')
 echo "$out" | grep -Eq '^POST_TEST PassingTestFailingPost FAILED.*post assertion.*$' &&

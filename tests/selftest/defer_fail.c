@@ -8,6 +8,12 @@ say(void* s)
 }
 
 static void
+quiet(void* s)
+{
+	(void)s;
+}
+
+static void
 failing_cleanup(void* s)
 {
 	printf("CLEANUP %s\n", (char*)s);
@@ -43,8 +49,73 @@ TEST(FailingTestAndCleanup)
 	ASSERT_SUCCESS(0 && "test assertion");
 }
 
+/* Scopes pending at the same time (one per frame) count against VTEST_DEFER_MAX. */
+static void
+nest(s32 depth)
+{
+	DEFER(quiet, 0);
+	if (depth > 0)
+		nest(depth - 1);
+}
+
 TEST(Overflow)
 {
-	for (s32 i = 0; i < VTEST_DEFER_MAX + 1; i++)
-		DEFER(say, "x");
+	nest(VTEST_DEFER_MAX);
+}
+
+TEST(NestedBlocks)
+{
+	DEFER(say, "outer");
+	{
+		DEFER(say, "inner");
+		ASSERT_SUCCESS(0 && "nested assertion");
+	}
+}
+
+TEST(BlockExitRunsBeforeNext)
+{
+	{
+		DEFER(say, "block");
+	}
+	printf("AFTER BLOCK\n");
+	DEFER(say, "outer");
+	ASSERT_SUCCESS(0 && "late assertion");
+}
+
+TEST(FailingScopeCleanup)
+{
+	DEFER(say, "outer");
+	{
+		DEFER(failing_cleanup, "bad");
+	}
+	printf("UNREACHABLE\n");
+}
+
+static void
+helper(void)
+{
+	vtest_defer(say, "helper", __LINE__);
+}
+
+TEST(HelperDirect)
+{
+	char local[] = "block";
+	helper();
+	DEFER(say, local);
+	ASSERT_SUCCESS(0 && "helper assertion");
+}
+
+/* A cleanup with a scope of its own that fails: the scope entry runs once, in the cleanup's frame. */
+static void
+cleanup_with_scope(void* s)
+{
+	char local[] = "in-cleanup";
+	DEFER(say, local);
+	failing_cleanup(s);
+}
+
+TEST(FailingCleanupWithScope)
+{
+	DEFER(cleanup_with_scope, "bad");
+	DEFER(say, "last");
 }
