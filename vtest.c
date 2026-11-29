@@ -239,7 +239,7 @@ AssertCtx g_assert_ctx;
  * Run fn(arg) so that an assertion failing in it comes back here instead of the runner.
  * Only the first failure of a test is recorded.
  * The call goes through g_assert_ctx.current: locals would be clobbered by the longjmp.
- * Guarded calls nest (a cleanup can end its own DEFER scopes): the outer guard is restored.
+ * Calls nest: the outer guard is restored.
  */
 static void
 vtest_guarded(VtestFn fn, void* arg)
@@ -260,10 +260,7 @@ vtest_guarded(VtestFn fn, void* arg)
 	memcpy(g_assert_ctx.guard_jmp, outer_jmp, sizeof(jmp_buf));
 }
 
-/**
- * Run the pending cleanups above `base` LIFO. Every one runs, even if an earlier one failed.
- * An entry is marked done before it runs, so it is never run twice, and popped once finished.
- */
+/** Run the pending cleanups above `base` LIFO; every one runs, even if an earlier one failed. */
 static void
 vtest_run_defers(u32 base)
 {
@@ -292,7 +289,7 @@ vtest_fail(s32 line, char* assertion)
 
 	if (g_assert_ctx.flags & AssertGuarded) /*! Failing inside a cleanup or POST_TEST. */
 	{
-		vtest_run_defers(g_assert_ctx.guard_base); /*! Entries of the failing cleanup, its frame is alive. */
+		vtest_run_defers(g_assert_ctx.guard_base); /*! The failing cleanup's own entries. */
 		longjmp(g_assert_ctx.guard_jmp, 1);
 	}
 
@@ -317,7 +314,6 @@ vtest_scope_end(VtestScope* scope)
 
 	if (!e->done)
 	{
-		/* Marked first: a failing cleanup takes the failure path without running itself again. */
 		e->done = true;
 		e->fn(e->arg);
 	}

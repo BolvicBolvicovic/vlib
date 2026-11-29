@@ -376,7 +376,7 @@ Wrappers and CI can rely on it instead of parsing the output.
 ### Deferred cleanup
 
 An `ASSERT` that fails jumps out of the test, so code after it never runs.
-`DEFER(fn, arg)` registers `fn(arg)` (`void (*)(void*)`) until the end of the enclosing block, without allocating.
+`DEFER(fn, arg)` registers `fn(arg)` (`void (*)(void*)`) to run when the enclosing block exits, without allocating.
 
 ```c
 static void stop_server(void* s) { server_stop(s); }
@@ -385,26 +385,18 @@ TEST(Serve)
 {
     Server server;
     server_start(&server);
-    DEFER(stop_server, &server);   // runs at the end of the block, even if an ASSERT below fails
+    DEFER(stop_server, &server);   // runs at block exit, even if an ASSERT below fails
     ASSERT_SUCCESS(client_ping(&server) == 0);
 }
 ```
 
-- `DEFER` is bound to its block (GCC/Clang `cleanup` attribute): the cleanups run LIFO when the block exits
-  (end of block, `return`, `break`, `continue`), while its locals are alive. `arg` may point to them and the cleanup sees
-  their current value.
-- When an assertion fails, the pending cleanups run LIFO right before the jump out of the test, while its stack frame
-  is still alive. Nothing runs twice.
-- In a loop, each iteration's cleanups run at the end of the iteration. `VTEST_DEFER_MAX` (32) only limits the entries
-  pending at the same time; overflowing it fails the test.
-- `DEFER` declares a hidden variable: it cannot be the only statement of an unbraced `if`/`for`/`while` and cannot
-  directly follow a label (before C23).
-- `vtest_defer(fn, arg, __LINE__)` called directly registers a cleanup for the end of the whole test, for a helper
-  function that returns before it. It runs after the test returns (or on failure), so `arg` must not point into a
-  frame that has returned, and its order against a block's `DEFER` is up to the test.
-- An `ASSERT` failing inside a cleanup does not recurse: the rest of the cleanups still run and only the first failure
-  of the test is reported.
-- Output is flushed before each test and after a failure report. A test that forks should end its children with `_exit()`.
+- Cleanups run LIFO at block exit (end, `return`, `break`, `continue`) and, on a failed assertion, before the jump out
+  of the test. `arg` may point to block locals; the cleanup sees their current value.
+- At most `VTEST_DEFER_MAX` (32) entries are pending at once; overflowing fails the test.
+- `DEFER` is a declaration: not the body of an unbraced `if`/`for`, nor right after a label.
+- `vtest_defer(fn, arg, __LINE__)` from a helper runs at the end of the test; `arg` must outlive the helper.
+- A failing cleanup does not stop the others; only the first failure is reported.
+- A test that forks should end its children with `_exit()`.
 
 `POST_TEST` now also runs after a test that failed (after its cleanups, once the test frame is gone),
 so suite level teardown is reliable. It is not given the test's locals: use `DEFER` for those.

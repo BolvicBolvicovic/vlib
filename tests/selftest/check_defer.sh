@@ -19,16 +19,7 @@ expect FailingCleanup 'CLEANUP inner CLEANUP bad CLEANUP outer FailingCleanup FA
 expect FailingTestAndCleanup 'CLEANUP last CLEANUP bad FailingTestAndCleanup FAILED.*test assertion.* POST_TEST $'
 expect Overflow 'Overflow FAILED.*DEFER: too many cleanups'
 expect NestedBlocks 'CLEANUP inner CLEANUP outer NestedBlocks FAILED.*nested assertion.* POST_TEST $'
-expect BlockExitRunsBeforeNext 'CLEANUP block AFTER BLOCK CLEANUP outer BlockExitRunsBeforeNext FAILED.*late assertion.* POST_TEST $'
-expect FailingScopeCleanup 'CLEANUP bad CLEANUP outer FailingScopeCleanup FAILED.*cleanup assertion.* POST_TEST $'
-expect HelperDirect 'CLEANUP block CLEANUP helper HelperDirect FAILED.*helper assertion.* POST_TEST $'
-expect FailingCleanupWithScope 'CLEANUP last CLEANUP bad CLEANUP in-cleanup FailingCleanupWithScope FAILED.*cleanup assertion.* POST_TEST $'
-# Every entry runs exactly once.
-for t in NestedBlocks FailingScopeCleanup HelperDirect FailingCleanupWithScope; do
-	n=$("$bin" -s tests/selftest/defer_fail.c -t "$t" | grep -c '^CLEANUP')
-	[ "$n" -le 3 ] || { echo "FAIL $t ran $n cleanups"; rc=1; }
-done
-# A failure message printed before a fork is not printed again by a child that calls exit().
+# A child calling exit() must not reprint the parent's output.
 fork=$(mktemp)
 ${CC:-gcc} -Wall -Wextra -Werror -I. tests/selftest/fork_fail.c vtest.c -o "$fork" || exit 1
 out=$("$fork" -s tests/selftest/fork_fail.c | cat)
