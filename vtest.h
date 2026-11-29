@@ -77,6 +77,7 @@ typedef enum   VtestType   VtestType;
 typedef struct Vtest       Vtest;
 typedef struct AssertCtx   AssertCtx;
 typedef struct DeferEntry  DeferEntry;
+typedef struct VtestScope  VtestScope;
 typedef enum   AssertFlags AssertFlags;
 typedef void (*VtestFn)(void*);
 
@@ -102,12 +103,21 @@ struct Vtest
 #define VTEST_DEFER_MAX 32
 
 /** struct DeferEntry!
- *  A cleanup registered with DEFER.
+ *  A cleanup registered with DEFER or vtest_defer(). `done` is set before it runs: never twice.
  */
 struct DeferEntry
 {
 	VtestFn fn;
 	void*   arg;
+	bool    done;
+};
+
+/** struct VtestScope!
+ *  Hidden variable declared by DEFER: ends the entry at block exit.
+ */
+struct VtestScope
+{
+	s32 index;
 };
 
 /** enum AssertFlags!
@@ -127,9 +137,8 @@ enum AssertFlags
  *  Used by all ASSERT-kind macros to register the assertion and its line in the suite.
  *  The jmp_buf is used as the checkpoint before executing a test.
  *  If the test fails, the code will jump back to the checkpoint and take the failure path.
- *  The DEFER stack is run LIFO before that jump, while the failing test's frame is alive.
- *  guard_jmp protects the cleanups and POST_TEST: an assertion failing there jumps to it
- *  instead of the checkpoint, so it can neither recurse nor skip the remaining cleanups.
+ *  The pending DEFER entries run LIFO before that jump, while the test's frame is alive.
+ *  guard_jmp catches a failure inside a cleanup or POST_TEST; guard_base is the stack height there.
  */
 struct AssertCtx
 {
@@ -139,6 +148,7 @@ struct AssertCtx
 	char*      assertion;
 	u32        flags;     /*! AssertFlags of the current test. */
 	u32        ndefer;
+	u32        guard_base;
 	DeferEntry current;
 	DeferEntry defers[VTEST_DEFER_MAX];
 	char       message[VTEST_MSG_SIZE]; /*! Details of the first failure (both sides), empty if none. */
@@ -148,8 +158,10 @@ extern AssertCtx g_assert_ctx;
 
 /*! Record a failure, run the pending DEFER cleanups and jump to the runner. Used by ASSERT. */
 __attribute__((noreturn)) void vtest_fail(s32 line, char* assertion);
-/*! Push a cleanup on the DEFER stack. Used by DEFER. */
-void vtest_defer(VtestFn fn, void* arg, s32 line);
+/*! Push a cleanup, return its index. Used by DEFER. */
+s32 vtest_defer(VtestFn fn, void* arg, s32 line);
+/*! End a DEFER scope: run its cleanup unless already done. */
+void vtest_scope_end(VtestScope* scope);
 /*! Comparisons behind the two-argument ASSERT_EQ: fail with both sides when a != b. */
 void vtest_eq_s(s32 line, char* assertion, long long a, long long b);
 void vtest_eq_u(s32 line, char* assertion, unsigned long long a, unsigned long long b);
@@ -259,14 +271,17 @@ void vtest_fail_msg(s32 line, char* assertion, const char* fmt, ...);
 	} while (0)
 
 /** Deferred cleanup!
- *  Push `fn(arg)` on a LIFO stack of VTEST_DEFER_MAX entries.
- *  The cleanups run when the test returns or, if an assertion fails, right before the
- *  jump back to the runner, so `arg` may point to locals of the test.
- *  A test that overflows the stack fails.
+ *  Runs `fn(arg)` LIFO at the end of the enclosing block (also on return/break/continue) and, on a
+ *  failed assertion, before the jump to the runner; `arg` may point to block locals.
+ *  It is a declaration: not the body of an unbraced if/for, nor right after a label.
+ *  At most VTEST_DEFER_MAX pending at once, else the test fails.
+ *  vtest_defer(fn, arg, __LINE__) called from a helper runs at the end of the test: `arg` must outlive the helper.
  *  @param fn  void (*)(void*)
  *  @param arg void*
  */
-#define DEFER(fn, arg) vtest_defer((fn), (arg), __LINE__)
+#define DEFER(fn, arg)                                                                \
+	__attribute__((cleanup(vtest_scope_end)))                                     \
+	VtestScope UNIQUE(_vtest_scope_) = { vtest_defer((fn), (arg), __LINE__) }
 
 #ifdef ASSERT
 #warning "Are you sure to use <assert.h>?"

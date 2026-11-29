@@ -111,6 +111,8 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
  * @param arg   void*
  */
 #define RUN_TEST(test, suite, arg) do {           \
+	fflush(stdout);                           \
+	fflush(stderr);                           \
 	vtest_begin();                            \
 	if (suite->VtestTypePreTest)              \
 		suite->VtestTypePreTest->func(0); \
@@ -212,6 +214,8 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
 	printf("In %s at line %d: '%s'\n", test->file, g_assert_ctx.line, g_assert_ctx.assertion);\
 	if (g_assert_ctx.message[0])                                                              \
 		printf("%s\n", g_assert_ctx.message);                                             \
+	fflush(stdout);                                                                           \
+	fflush(stderr);                                                                           \
 	} while (0)
 
 /**
@@ -219,7 +223,11 @@ SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(SuiteHM, Suite*);
  * @param test  Vtest*
  * @param arg   void*
  */
-#define TEST_FAILED_ARG(test, arg) do { TEST_FAILED(test); printf("With args[%d]\n", arg); } while (0)
+#define TEST_FAILED_ARG(test, arg) do {                  \
+	TEST_FAILED(test);                                                         \
+	printf("With args[%d]\n", arg);                                            \
+	fflush(stdout);                                                            \
+	} while (0)
 
 /**
  * Global assertion context.
@@ -231,24 +239,40 @@ AssertCtx g_assert_ctx;
  * Run fn(arg) so that an assertion failing in it comes back here instead of the runner.
  * Only the first failure of a test is recorded.
  * The call goes through g_assert_ctx.current: locals would be clobbered by the longjmp.
+ * Calls nest: the outer guard is restored.
  */
 static void
 vtest_guarded(VtestFn fn, void* arg)
 {
-	g_assert_ctx.current = (DeferEntry){ fn, arg };
-	g_assert_ctx.flags |= AssertGuarded;
+	jmp_buf outer_jmp;
+	u32     outer_base  = g_assert_ctx.guard_base;
+	u32     outer_flags = g_assert_ctx.flags & AssertGuarded;
+
+	memcpy(outer_jmp, g_assert_ctx.guard_jmp, sizeof(jmp_buf));
+	g_assert_ctx.current    = (DeferEntry){ fn, arg, true };
+	g_assert_ctx.guard_base = g_assert_ctx.ndefer;
+	g_assert_ctx.flags     |= AssertGuarded;
 	if (setjmp(g_assert_ctx.guard_jmp) == 0)
 		g_assert_ctx.current.fn(g_assert_ctx.current.arg);
-	g_assert_ctx.flags &= ~(u32)AssertGuarded;
+	g_assert_ctx.flags     &= ~(u32)AssertGuarded;
+	g_assert_ctx.flags     |= outer_flags;
+	g_assert_ctx.guard_base = outer_base;
+	memcpy(g_assert_ctx.guard_jmp, outer_jmp, sizeof(jmp_buf));
 }
 
-/** Run the pending cleanups LIFO. Every one runs, even if an earlier one failed. */
+/** Run the pending cleanups above `base` LIFO; every one runs, even if an earlier one failed. */
 static void
-vtest_run_defers(void)
+vtest_run_defers(u32 base)
 {
-	while (g_assert_ctx.ndefer > 0)
+	while (g_assert_ctx.ndefer > base)
 	{
-		DeferEntry* e = &g_assert_ctx.defers[--g_assert_ctx.ndefer];
+		DeferEntry* e = &g_assert_ctx.defers[g_assert_ctx.ndefer - 1];
+		if (e->done)
+		{
+			g_assert_ctx.ndefer--;
+			continue;
+		}
+		e->done = true;
 		vtest_guarded(e->fn, e->arg);
 	}
 }
@@ -264,19 +288,37 @@ vtest_fail(s32 line, char* assertion)
 	}
 
 	if (g_assert_ctx.flags & AssertGuarded) /*! Failing inside a cleanup or POST_TEST. */
+	{
+		vtest_run_defers(g_assert_ctx.guard_base); /*! The failing cleanup's own entries. */
 		longjmp(g_assert_ctx.guard_jmp, 1);
+	}
 
-	vtest_run_defers();
+	vtest_run_defers(0);
 	longjmp(g_assert_ctx.jmpbuffer, 1);
 }
 
-void
+s32
 vtest_defer(VtestFn fn, void* arg, s32 line)
 {
 	if (g_assert_ctx.ndefer == VTEST_DEFER_MAX)
 		vtest_fail(line, "DEFER: too many cleanups (VTEST_DEFER_MAX)");
 
-	g_assert_ctx.defers[g_assert_ctx.ndefer++] = (DeferEntry){ fn, arg };
+	g_assert_ctx.defers[g_assert_ctx.ndefer] = (DeferEntry){ fn, arg, false };
+	return (s32)g_assert_ctx.ndefer++;
+}
+
+void
+vtest_scope_end(VtestScope* scope)
+{
+	DeferEntry* e = &g_assert_ctx.defers[scope->index];
+
+	if (!e->done)
+	{
+		e->done = true;
+		e->fn(e->arg);
+	}
+	while (g_assert_ctx.ndefer > 0 && g_assert_ctx.defers[g_assert_ctx.ndefer - 1].done)
+		g_assert_ctx.ndefer--;
 }
 
 /**
@@ -403,7 +445,7 @@ vtest_begin(void)
 static void
 vtest_end(Vtest* post)
 {
-	vtest_run_defers();
+	vtest_run_defers(0);
 	if (g_assert_ctx.flags & AssertFailed) /*! A cleanup failed: POST_TEST runs on the failure path. */
 		longjmp(g_assert_ctx.jmpbuffer, 1);
 	g_assert_ctx.flags |= AssertPostRan;

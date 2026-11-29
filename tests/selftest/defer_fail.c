@@ -8,6 +8,12 @@ say(void* s)
 }
 
 static void
+quiet(void* s)
+{
+	(void)s;
+}
+
+static void
 failing_cleanup(void* s)
 {
 	printf("CLEANUP %s\n", (char*)s);
@@ -43,8 +49,24 @@ TEST(FailingTestAndCleanup)
 	ASSERT_SUCCESS(0 && "test assertion");
 }
 
+static void
+nest(s32 depth)
+{
+	DEFER(quiet, 0);
+	if (depth > 0)
+		nest(depth - 1);
+}
+
 TEST(Overflow)
 {
-	for (s32 i = 0; i < VTEST_DEFER_MAX + 1; i++)
-		DEFER(say, "x");
+	nest(VTEST_DEFER_MAX);
+}
+
+TEST(NestedBlocks)
+{
+	DEFER(say, "outer");
+	{
+		DEFER(say, "inner");
+		ASSERT_SUCCESS(0 && "nested assertion");
+	}
 }
