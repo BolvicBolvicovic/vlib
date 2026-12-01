@@ -1,5 +1,5 @@
 BIN=tester
-CC=gcc
+CC=clang
 CFLAGS=-g -Werror -Wextra -Wall -Wno-unused-function
 INC=-I.
 
