@@ -17,3 +17,15 @@ jobs:
         run: |
           ./tester -v | tee out.txt
           awk '/Successful tests:/ { split($3, n, "/"); if (n[1] != n[2]) bad = 1; seen = 1 } END { exit (bad || !seen) }' out.txt
+      - name: Run selftest
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          res=0
+          cd tests/selftest
+          for t in check_*; do
+            if ! ./"$t"; then
+              res=1
+            fi
+          done
+          exit "$res"
