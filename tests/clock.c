@@ -8,3 +8,10 @@ TEST(AssertClock)
 		x += i;
 	ASSERT_CLOCK_END(loop, 1000000000ull);
 }
+
+TEST(TicksMonotonic)
+{
+	u64 a = vtest_ticks();
+	u64 b = vtest_ticks();
+	ASSERT_MSG(b >= a && b - a < 1000000000ull, "a=%llu b=%llu", (unsigned long long)a, (unsigned long long)b);
+}

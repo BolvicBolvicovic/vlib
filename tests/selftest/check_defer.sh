@@ -29,6 +29,6 @@ rm -f "$fork"
 # A failing POST_TEST fails the test and runs once.
 out=$("$post" -s tests/selftest/post_fail.c -t PassingTestFailingPost | tr '\n' ' ' | tr -s ' ')
 echo "$out" | grep -Eq '^POST_TEST PassingTestFailingPost FAILED.*post assertion.*$' &&
-    [ "$(echo "$out" | grep -o POST_TEST: -c)$(echo "$out" | grep -o 'POST_TEST ' | wc -l)" = "01" ] &&
+    [ "$(echo "$out" | grep -o POST_TEST: -c)$(echo "$out" | grep -o 'POST_TEST ' | wc -l | tr -d " ")" = "01" ] &&
     echo "ok   PassingTestFailingPost" || { echo "FAIL PassingTestFailingPost: $out"; rc=1; }
 exit $rc
