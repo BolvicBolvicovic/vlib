@@ -330,7 +330,7 @@ swiss_match_h2(const u8* ctrl, u8 h2, u64 offset)
 	return _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_set1_epi8(h2), grp));
 #elif defined(__aarch64__)
 	// TODO: Test this on aarch64.
-	uint8x16_t	cmp = vceqq_u8(vdupq_n_u8(h2),vld1q_u8(crtl + offset));
+	uint8x16_t	cmp = vceqq_u8(vdupq_n_u8(h2),vld1q_u8(ctrl + offset));
 
 	// Note: Equivalence to _mm_movemask_epi8 from x86.
 	// Example input (half scale):

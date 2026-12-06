@@ -59,10 +59,6 @@
 #error "MSVC not supported. Consider GCC or CLANG instead."
 #endif
 
-#if !defined(__i386__) && !defined(__x86_64__)
-#error "Architecture currently not supported"
-#endif
-
 #include "c_types.h"
 #include "bits.h"
 #include "arena.h"
@@ -71,7 +67,7 @@
 #include <string.h> // IWYU pragma: keep
 #include <stddef.h>
 #include <setjmp.h>
-#include <immintrin.h>
+#include <time.h>
 
 typedef enum   VtestType   VtestType;
 typedef struct Vtest       Vtest;
@@ -189,6 +185,17 @@ void vtest_fail_msg(s32 line, char* assertion, const char* fmt, ...);
  */
 #ifdef _WIN32
 #define VTEST_SECTION(Type)       ".vt_" STR(Type) "$m"
+#elif defined(__APPLE__)
+/* Mach-O: "segment,section" with a section name of at most 16 characters, hence the short names.
+ * ld64 and lld define section$start$ and section$end$ symbols for such sections (see vtest.c). */
+#define VTEST_MSEC_VtestTypeTest          "__vt_test"
+#define VTEST_MSEC_VtestTypeTestWithArg   "__vt_testarg"
+#define VTEST_MSEC_VtestTypePreTest       "__vt_pre"
+#define VTEST_MSEC_VtestTypePostTest      "__vt_post"
+#define VTEST_MSEC_VtestTypeSetupSuite    "__vt_setup"
+#define VTEST_MSEC_VtestTypeTeardownSuite "__vt_teardown"
+#define VTEST_MACHO_SEC(Type)     CAT(VTEST_MSEC_, Type)
+#define VTEST_SECTION(Type)       "__DATA," VTEST_MACHO_SEC(Type)
 #else
 #define VTEST_SECTION(Type)       STR(Type)
 #endif
@@ -204,7 +211,7 @@ void vtest_fail_msg(s32 line, char* assertion, const char* fmt, ...);
 	{ STR(name), name, 0, __FILE__ };        \
 	static void  name(__attribute__((unused)) void* arg)
 
-#define _TEST(name, Type)        __TEST(name, __unused, Type)
+#define _TEST(name, Type)        __TEST(name, _vtest_unused_arg, Type)
 /** Classic test with no argument!
  *  @param name
  */
@@ -339,15 +346,33 @@ void vtest_fail_msg(s32 line, char* assertion, const char* fmt, ...);
 			vtest_fail_msg(__LINE__, #cond, __VA_ARGS__);    \
 	} while (0)
 
+/*! Cycle counter: rdtscp on x86, the virtual counter on aarch64, nanoseconds elsewhere. */
+static inline u64
+vtest_ticks(void)
+{
+#if defined(__i386__) || defined(__x86_64__)
+	u32 lo, hi;
+	__asm__ volatile("rdtscp" : "=a"(lo), "=d"(hi) :: "ecx", "memory");
+	return ((u64)hi << 32) | lo;
+#elif defined(__aarch64__)
+	u64 t;
+	__asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(t) :: "memory");
+	return t;
+#else
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (u64)ts.tv_sec * 1000000000ull + (u64)ts.tv_nsec;
+#endif
+}
+
 /*! Assertion routine for running a test in a maximum amount of cycles start */
 #define ASSERT_CLOCK_START(name)\
 	u64 name##_start;       \
-	u32 name##_shadow;      \
-	name##_start = __rdtscp(&(name##_shadow))
+	name##_start = vtest_ticks()
 /*! Assertion routine for running a test in a maximum amount of cycles end */
 #define ASSERT_CLOCK_END(name, max_cycles)      \
 	u64 name##_end;                         \
-	name##_end = __rdtscp(&(name##_shadow));\
+	name##_end = vtest_ticks();             \
 	__asm__ volatile("":::"memory");        \
 	ASSERT((name##_end - name##_start) < max_cycles)
 #endif

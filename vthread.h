@@ -3,7 +3,6 @@
 
 #include "c_types.h"
 #include "arena.h"
-#include <bits/pthreadtypes.h>
 #include <pthread.h>
 #include <sched.h>
 #include <errno.h> // IWYU pragma: keep

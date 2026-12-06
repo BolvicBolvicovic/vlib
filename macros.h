@@ -4,10 +4,18 @@
 #ifndef __always_inline
 #define __always_inline	inline __attribute__((__always_inline__))
 #endif
-#define	__packed	__attribute__((__packed__))	
-#define __aligned(x)	__attribute__((__aligned(x)__))
+#ifndef __packed
+#define	__packed	__attribute__((__packed__))
+#endif
+#ifndef __aligned
+#define __aligned(x)	__attribute__((__aligned__(x)))
+#endif
+#ifndef __counted_by
 #define __counted_by(x)	__attribute__((__counted_by(x)))
+#endif
+#ifndef __may_alias
 #define __may_alias	__attribute__((__may_alias__))
+#endif
 
 #define	ALIGN(x, b)		(((x) + (b) - 1)&(~((b) - 1)))
 #define ALIGN_DOWN(x, b)	((x)&(~((b) - 1)))
