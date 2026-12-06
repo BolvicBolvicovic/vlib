@@ -67,6 +67,7 @@
 #include <string.h> // IWYU pragma: keep
 #include <stddef.h>
 #include <setjmp.h>
+#include <stdlib.h> // IWYU pragma: keep (tests used to get it through immintrin.h)
 #include <time.h>
 
 typedef enum   VtestType   VtestType;
