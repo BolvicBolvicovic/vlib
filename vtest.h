@@ -346,7 +346,7 @@ void vtest_fail_msg(s32 line, char* assertion, const char* fmt, ...);
 			vtest_fail_msg(__LINE__, #cond, __VA_ARGS__);    \
 	} while (0)
 
-/*! Cycle counter: rdtscp on x86, the virtual counter on aarch64, nanoseconds elsewhere. */
+/*! Cycle counter: rdtscp on x86, CLOCK_MONOTONIC nanoseconds elsewhere (cntvct_el0 is not reliable in virtual machines). */
 static inline u64
 vtest_ticks(void)
 {
@@ -354,10 +354,6 @@ vtest_ticks(void)
 	u32 lo, hi;
 	__asm__ volatile("rdtscp" : "=a"(lo), "=d"(hi) :: "ecx", "memory");
 	return ((u64)hi << 32) | lo;
-#elif defined(__aarch64__)
-	u64 t;
-	__asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(t) :: "memory");
-	return t;
 #else
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);

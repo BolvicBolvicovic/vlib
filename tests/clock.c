@@ -6,7 +6,6 @@ TEST(AssertClock)
 	volatile int x = 0;
 	for (int i = 0; i < 1000; i++)
 		x += i;
-	ASSERT_MSG(0, "s=%llu", (unsigned long long)loop_start);
 	ASSERT_CLOCK_END(loop, 1000000000ull);
 }
 
