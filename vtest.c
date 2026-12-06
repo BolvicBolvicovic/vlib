@@ -66,6 +66,13 @@ _SECTION_LIST
 	static Vtest* const __stop_##Type  = &_end_##Type;
 _SECTION_LIST
 #undef X
+#elif defined(__APPLE__)
+/* Mach-O has no __start_/__stop_ either: the linker provides section$start$/section$end$ symbols. */
+#define X(Type)                                                                       \
+	extern Vtest __start_##Type[] __asm("section$start$__DATA$" VTEST_MACHO_SEC(Type));  \
+	extern Vtest __stop_##Type[]  __asm("section$end$__DATA$" VTEST_MACHO_SEC(Type));
+_SECTION_LIST
+#undef X
 #else
 #define X(Type)                       \
 	extern Vtest __start_##Type[];\
@@ -473,7 +480,7 @@ vtest_post_failed(Vtest* post)
 	__attribute__((section(".vt_" #Type "$a"), used)) Vtest _guard_##Type = {0};\
 	__attribute__((section(".vt_" #Type "$z"), used)) Vtest _end_##Type = {0};
 #else
-#define X(Type) __attribute__((section(#Type), used)) Vtest _guard_##Type = {0};
+#define X(Type) __attribute__((section(VTEST_SECTION(Type)), used)) Vtest _guard_##Type = {0};
 #endif
 _SECTION_LIST
 #undef X

@@ -269,8 +269,13 @@ arena_alloc(arena_parameters_t* params)
 		{
 			/* Explicit huge pages first. They are taken from the hugetlbfs pool,
 			 * which is empty on most machines, so failure is expected. */
+#ifdef MAP_HUGETLB
 			base = mmap(0, reserve_size, PROT_NONE,
 				    MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB | MAP_HUGE_2MB, -1, 0);
+#else
+			/* No explicit huge pages here (macOS, BSD): straight to the fallback. */
+			base = MAP_FAILED;
+#endif
 
 			if (base == MAP_FAILED)
 			{
