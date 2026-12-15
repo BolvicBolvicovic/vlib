@@ -4,6 +4,8 @@
 #include "arena.h"
 #include "c_types.h"
 
+#include <stdbool.h>
+
 // Note: Vectorization based on architecture.
 #if defined(__SSE2__)
 #include <emmintrin.h>
@@ -30,8 +32,12 @@
 
 /* Name: SWISSMAP_DECLARE
  * Description: The structure for the swissmap with the name, the key and value types decided by the user.
- * - ctrl	: control bytes array
- * - keys	: keys array
+ * - ctrl	: control bytes array, capacity + SWISSMAP_GROUP_SIZE bytes long: the last
+ *		  SWISSMAP_GROUP_SIZE bytes mirror the first ones so that a group load
+ *		  starting near the end of the array never reads out of bounds
+ * - keys	: keys array. Keys are stored as given (a pointer for K_t = const char*), not
+ *		  copied: the caller must keep them alive as long as the map, e.g. by
+ *		  copying them into an arena first
  * - values	: values array
  * - capacity	: user defined maximal capacity for each array
  * - size	: current number of elements in the map
@@ -60,12 +66,33 @@ u64	swiss_h1(u64 hash, u64 cap);
 u8	swiss_h2(u64 hash);
 
 /* Name: swiss_init_ctrl
- * Description: memset ctrl array with SWISS_EMPTY.
+ * Description: memset ctrl array (tail included) with SWISS_EMPTY.
  * */
 void	swiss_init_ctrl(u8* ctrl, u64 cap);
 
+/* Name: swiss_set_ctrl
+ * Description: sets ctrl[idx] and, if idx lies in the first group, its mirror in the tail.
+ * */
+void	swiss_set_ctrl(u8* ctrl, u64 cap, u64 idx, u8 val);
+
+/* Name: swiss_next
+ * Description: index of the first occupied slot at or after idx, or cap if there is none.
+ * */
+u64	swiss_next(const u8* ctrl, u64 cap, u64 idx);
+
+/* Name: SWISSMAP_FOREACH
+ * Description: iterates over the occupied slots of a map in slot order (not insertion order).
+ * idx is the name of the u64 slot index declared by the macro: map->keys[idx] and
+ * map->values[idx] are the entry. map is evaluated several times and must not be
+ * modified during the iteration.
+ * */
+#define SWISSMAP_FOREACH(map, idx)					\
+	for (u64 idx = swiss_next((map)->ctrl, (map)->capacity, 0);	\
+	     idx < (map)->capacity;					\
+	     idx = swiss_next((map)->ctrl, (map)->capacity, idx + 1))
+
 /* Name: swiss_match_h2
- * Description: h2 is matched with 8 control bytes of the crtl array starting at offset.
+ * Description: h2 is matched with 16 control bytes (SWISSMAP_GROUP_SIZE) of the ctrl array starting at offset.
  * The nth index of the matching byte is returned under the form of a mask
  * with the nth bit set matching the nth index.
  * If SSE2 is available, this can be done for 16 bytes in 3 instructions.
@@ -73,14 +100,14 @@ void	swiss_init_ctrl(u8* ctrl, u64 cap);
 u16	swiss_match_h2(const u8* ctrl, u8 h2, u64 offset);
 
 /* Name: swiss_djb2_hash
- * Description: default hash when K_t is char*.
+ * Description: default hash when K_t is const char*.
  * */
-u64	swiss_djb2_hash(char* str);
+u64	swiss_djb2_hash(const char* str);
 
 /* Name: swiss_strcmp_wrapper
- * Description: default key comparison function when K_t is char*.
+ * Description: default key comparison function when K_t is const char*.
  * */
-s32	swiss_strcmp_wrapper(char* s1, char* s2);
+s32	swiss_strcmp_wrapper(const char* s1, const char* s2);
 
 /* Name: SWISSMAP_DEFINE_NEW
  * Description: macro that defines the new function for a user defined swissmap.
@@ -95,7 +122,7 @@ name##_new(arena_t* arena, u64 capacity)			\
 								\
 	while (new_cap < capacity)				\
 		new_cap <<= 1;					\
-	map->ctrl	= ARENA_PUSH_ARRAY(arena, u8, new_cap);\
+	map->ctrl	= ARENA_PUSH_ARRAY(arena, u8, new_cap + SWISSMAP_GROUP_SIZE);\
 	map->keys	= ARENA_PUSH_ARRAY(arena, K_t, new_cap);\
 	map->values	= ARENA_PUSH_ARRAY(arena, V_t, new_cap);\
 	map->capacity	= new_cap;				\
@@ -111,6 +138,8 @@ name##_new(arena_t* arena, u64 capacity)			\
  * Requires a hash function and a comparison function.
  * Checks each group starting by the one defined by h1 for a matching h2.
  * If match, returns a pointer to the value else returns a null pointer.
+ * The probing stops at the first group that has an EMPTY slot: an entry is only ever
+ * inserted past a group that has no EMPTY slot, and slots never become EMPTY again.
  * */
 #define SWISSMAP_DEFINE_GET(name, K_t, V_t, hash_fn, eq_fn)	\
 V_t*								\
@@ -138,7 +167,6 @@ name##_get(name* map, K_t key)					\
 		}						\
 								\
 		if (swiss_match_h2(map->ctrl, SWISS_EMPTY, group & mask))\
-		if (swiss_match_h2(map->ctrl, SWISS_DELETED, group & mask))\
 			return 0;				\
 								\
 		group = (group + SWISSMAP_GROUP_SIZE) & mask;	\
@@ -151,14 +179,14 @@ name##_get(name* map, K_t key)					\
 /* Name: SWISSMAP_DEFINE_PUT
  * Description: macro that defines the put function for a user defined swissmap.
  * Requires a hash function and a comparison function.
- * Checks each group starting by the one defined by h1 for a matching h2.
- * If match, updates the value else search for an empty space in group.
- * If match, creates a new entry with the key-value pair else search in next group.
- * If the table is full a new key wants to be added, does nothing.
- * Possible improvements: give a hint or split new entry with update entry.
+ * Checks each group starting by the one defined by h1 for a matching h2 until a group
+ * has an EMPTY slot (the key cannot be further). If match, updates the value.
+ * Else the entry goes in the first EMPTY or DELETED slot met on the way.
+ * Returns true if the entry was added or updated, false if the table is full and the
+ * key is new (nothing is done in that case).
  * */
 #define SWISSMAP_DEFINE_PUT(name, K_t, V_t, hash_fn, eq_fn)	\
-void								\
+bool								\
 name##_put(name* map, K_t key, V_t value)			\
 {								\
 	u64	hash	= hash_fn(key);				\
@@ -166,6 +194,7 @@ name##_put(name* map, K_t key, V_t value)			\
 	u64	mask	= map->capacity - 1;			\
 	u64	group	= swiss_h1(hash, map->capacity);	\
 	u64	start	= group;				\
+	u64	slot	= map->capacity;			\
 								\
 	do							\
 	{							\
@@ -179,7 +208,7 @@ name##_put(name* map, K_t key, V_t value)			\
 			if (eq_fn(map->keys[idx], key))		\
 			{					\
 				map->values[idx] = value;	\
-				return;				\
+				return true;			\
 			}					\
 								\
 			m &= m - 1;				\
@@ -187,31 +216,37 @@ name##_put(name* map, K_t key, V_t value)			\
 								\
 		u16	empty = swiss_match_h2(map->ctrl, SWISS_EMPTY, group & mask);\
 								\
-		if (!empty)					\
-			empty = swiss_match_h2(map->ctrl, SWISS_DELETED, group & mask);\
+		if (slot == map->capacity)			\
+		{						\
+			u16	free = empty | swiss_match_h2(map->ctrl, SWISS_DELETED, group & mask);\
+								\
+			if (free)				\
+				slot = (group + __builtin_ctz(free)) & mask;\
+		}						\
 								\
 		if (empty)					\
-		{						\
-			s32	e	= __builtin_ctz(empty);	\
-			u64	idx	= (group + e) & mask;	\
-								\
-			map->ctrl[idx]	= h2;			\
-			map->keys[idx]	= key;			\
-			map->values[idx]= value;		\
-			map->size++;				\
-								\
-			return;					\
-		}						\
+			break;					\
 								\
 		group = (group + SWISSMAP_GROUP_SIZE) & mask;	\
 	}							\
 	while (group != start);					\
+								\
+	if (slot == map->capacity)				\
+		return false;					\
+								\
+	swiss_set_ctrl(map->ctrl, map->capacity, slot, h2);	\
+	map->keys[slot]		= key;				\
+	map->values[slot]	= value;			\
+	map->size++;						\
+								\
+	return true;						\
 }
 
 /* Name: SWISSMAP_DEFINE_DELETE
  * Description: macro that defines the delete function for a user defined swissmap.
  * Requires a hash function and a comparison function.
- * If match, sets the entry as SWISS_DELETED.
+ * If match, sets the entry as SWISS_DELETED and decrements size.
+ * The probing stops at the first group that has an EMPTY slot, like get.
  * */
 #define SWISSMAP_DEFINE_DELETE(name, K_t, V_t, hash_fn, eq_fn)	\
 void								\
@@ -234,7 +269,8 @@ name##_delete(name* map, K_t key)				\
 								\
 			if (eq_fn(map->keys[idx], key))		\
 			{					\
-				map->ctrl[idx] = SWISS_DELETED;	\
+				swiss_set_ctrl(map->ctrl, map->capacity, idx, SWISS_DELETED);\
+				map->size--;			\
 				return;				\
 			}					\
 								\
@@ -242,7 +278,6 @@ name##_delete(name* map, K_t key)				\
 		}						\
 								\
 		if (swiss_match_h2(map->ctrl, SWISS_EMPTY, group & mask))\
-		if (swiss_match_h2(map->ctrl, SWISS_DELETED, group & mask))\
 			return;					\
 								\
 		group = (group + SWISSMAP_GROUP_SIZE) & mask;	\
@@ -261,17 +296,17 @@ SWISSMAP_DEFINE_DELETE(name, K_t, V_t, hash_fn, eq_fn)
 
 /* Name: SWISSMAP_DEFINE_FUNCTIONS_DEFAULT
  * Description: Single macro that defines all functions for the default swissmap.
- * K_t is char*, swiss_djb2_hash is the hash and swiss_strcmp_wrapper is the comparison function.
+ * K_t is const char*, swiss_djb2_hash is the hash and swiss_strcmp_wrapper is the comparison function.
  * */
 #define SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(name, V_t)	\
-SWISSMAP_DEFINE_FUNCTIONS(name, char*, V_t, swiss_djb2_hash, swiss_strcmp_wrapper)
+SWISSMAP_DEFINE_FUNCTIONS(name, const char*, V_t, swiss_djb2_hash, swiss_strcmp_wrapper)
 
 /* Name: SWISSMAP_DECLARE_FUNCTIONS
  * Description: Single macro that declares all functions for a user defined swissmap.
  * */
 #define SWISSMAP_DECLARE_FUNCTIONS(name, K_t, V_t)	\
 name*	name##_new(arena_t* arena, u64 capacity);	\
-void	name##_put(name* map, K_t key, V_t value);	\
+bool	name##_put(name* map, K_t key, V_t value);	\
 V_t*	name##_get(name* map, K_t key);			\
 void	name##_delete(name* map, K_t key);
 
@@ -279,8 +314,8 @@ void	name##_delete(name* map, K_t key);
  * Description: Single macro that declares the default swissmap and its functions.
  * */
 #define SWISSMAP_DECLARE_DEFAULT(name, V_t)		\
-SWISSMAP_DECLARE(name, char*, V_t)			\
-SWISSMAP_DECLARE_FUNCTIONS(name, char*, V_t)
+SWISSMAP_DECLARE(name, const char*, V_t)		\
+SWISSMAP_DECLARE_FUNCTIONS(name, const char*, V_t)
 
 #ifdef TESTER
 
@@ -308,16 +343,41 @@ swiss_h2(u64 hash)
 }
 
 /* Name: swiss_init_ctrl
- * Description: memset ctrl array with SWISS_EMPTY.
+ * Description: memset ctrl array (tail included) with SWISS_EMPTY.
  * */
 __always_inline void
 swiss_init_ctrl(u8* ctrl, u64 cap)
 {
-	memset(ctrl, SWISS_EMPTY, cap);
+	memset(ctrl, SWISS_EMPTY, cap + SWISSMAP_GROUP_SIZE);
+}
+
+/* Name: swiss_set_ctrl
+ * Description: sets ctrl[idx] and, if idx lies in the first group, its mirror in the tail.
+ * */
+__always_inline void
+swiss_set_ctrl(u8* ctrl, u64 cap, u64 idx, u8 val)
+{
+	ctrl[idx] = val;
+
+	if (idx < SWISSMAP_GROUP_SIZE)
+		ctrl[cap + idx] = val;
+}
+
+/* Name: swiss_next
+ * Description: index of the first occupied slot at or after idx, or cap if there is none.
+ * */
+__always_inline u64
+swiss_next(const u8* ctrl, u64 cap, u64 idx)
+{
+	// Note: SWISS_EMPTY and SWISS_DELETED both have the high bit set, h2 never has.
+	while (idx < cap && (ctrl[idx] & SWISS_EMPTY))
+		idx++;
+
+	return idx;
 }
 
 /* Name: swiss_match_h2
- * Description: h2 is matched with 8 control bytes of the crtl array starting at offset.
+ * Description: h2 is matched with 16 control bytes (SWISSMAP_GROUP_SIZE) of the ctrl array starting at offset.
  * The nth index of the matching byte is returned under the form of a mask
  * with the nth bit set matching the nth index.
  * If SSE2 is available, this can be done for 16 bytes in 3 instructions.
@@ -367,10 +427,10 @@ swiss_match_h2(const u8* ctrl, u8 h2, u64 offset)
 }
 
 /* Name: swiss_djb2_hash
- * Description: default hash when K_t is char*.
+ * Description: default hash when K_t is const char*.
  * */
 __always_inline u64
-swiss_djb2_hash(char* str)
+swiss_djb2_hash(const char* str)
 {
 	u64	hash = 5381;
 	s32	c;
@@ -382,10 +442,10 @@ swiss_djb2_hash(char* str)
 }
 
 /* Name: swiss_strcmp_wrapper
- * Description: default key comparison function when K_t is char*.
+ * Description: default key comparison function when K_t is const char*.
  * */
 __always_inline s32
-swiss_strcmp_wrapper(char* s1, char* s2)
+swiss_strcmp_wrapper(const char* s1, const char* s2)
 {
 	return s1 && s2 ? strcmp(s1, s2) == 0 : 0;
 }
