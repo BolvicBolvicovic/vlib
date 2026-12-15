@@ -159,11 +159,10 @@ name##_get(name* map, K_t key)					\
 /* Name: SWISSMAP_DEFINE_PUT
  * Description: macro that defines the put function for a user defined swissmap.
  * Requires a hash function and a comparison function.
- * Checks each group starting by the one defined by h1 for a matching h2.
- * If match, updates the value else search for an empty space in group.
- * If match, creates a new entry with the key-value pair else search in next group.
- * If the table is full a new key wants to be added, does nothing.
- * Possible improvements: give a hint or split new entry with update entry.
+ * Checks each group starting by the one defined by h1 for a matching h2 until a group
+ * has an EMPTY slot (the key cannot be further). If match, updates the value.
+ * Else the entry goes in the first EMPTY or DELETED slot met on the way.
+ * If the table is full and a new key wants to be added, does nothing.
  * */
 #define SWISSMAP_DEFINE_PUT(name, K_t, V_t, hash_fn, eq_fn)	\
 void								\
@@ -174,6 +173,7 @@ name##_put(name* map, K_t key, V_t value)			\
 	u64	mask	= map->capacity - 1;			\
 	u64	group	= swiss_h1(hash, map->capacity);	\
 	u64	start	= group;				\
+	u64	slot	= map->capacity;			\
 								\
 	do							\
 	{							\
@@ -195,25 +195,28 @@ name##_put(name* map, K_t key, V_t value)			\
 								\
 		u16	empty = swiss_match_h2(map->ctrl, SWISS_EMPTY, group & mask);\
 								\
-		if (!empty)					\
-			empty = swiss_match_h2(map->ctrl, SWISS_DELETED, group & mask);\
+		if (slot == map->capacity)			\
+		{						\
+			u16	free = empty | swiss_match_h2(map->ctrl, SWISS_DELETED, group & mask);\
+								\
+			if (free)				\
+				slot = (group + __builtin_ctz(free)) & mask;\
+		}						\
 								\
 		if (empty)					\
-		{						\
-			s32	e	= __builtin_ctz(empty);	\
-			u64	idx	= (group + e) & mask;	\
-								\
-			swiss_set_ctrl(map->ctrl, map->capacity, idx, h2);\
-			map->keys[idx]	= key;			\
-			map->values[idx]= value;		\
-			map->size++;				\
-								\
-			return;					\
-		}						\
+			break;					\
 								\
 		group = (group + SWISSMAP_GROUP_SIZE) & mask;	\
 	}							\
 	while (group != start);					\
+								\
+	if (slot == map->capacity)				\
+		return;						\
+								\
+	swiss_set_ctrl(map->ctrl, map->capacity, slot, h2);	\
+	map->keys[slot]		= key;				\
+	map->values[slot]	= value;			\
+	map->size++;						\
 }
 
 /* Name: SWISSMAP_DEFINE_DELETE
