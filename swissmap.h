@@ -35,7 +35,9 @@
  * - ctrl	: control bytes array, capacity + SWISSMAP_GROUP_SIZE bytes long: the last
  *		  SWISSMAP_GROUP_SIZE bytes mirror the first ones so that a group load
  *		  starting near the end of the array never reads out of bounds
- * - keys	: keys array
+ * - keys	: keys array. Keys are stored as given (a pointer for K_t = const char*), not
+ *		  copied: the caller must keep them alive as long as the map, e.g. by
+ *		  copying them into an arena first
  * - values	: values array
  * - capacity	: user defined maximal capacity for each array
  * - size	: current number of elements in the map
@@ -82,14 +84,14 @@ void	swiss_set_ctrl(u8* ctrl, u64 cap, u64 idx, u8 val);
 u16	swiss_match_h2(const u8* ctrl, u8 h2, u64 offset);
 
 /* Name: swiss_djb2_hash
- * Description: default hash when K_t is char*.
+ * Description: default hash when K_t is const char*.
  * */
-u64	swiss_djb2_hash(char* str);
+u64	swiss_djb2_hash(const char* str);
 
 /* Name: swiss_strcmp_wrapper
- * Description: default key comparison function when K_t is char*.
+ * Description: default key comparison function when K_t is const char*.
  * */
-s32	swiss_strcmp_wrapper(char* s1, char* s2);
+s32	swiss_strcmp_wrapper(const char* s1, const char* s2);
 
 /* Name: SWISSMAP_DEFINE_NEW
  * Description: macro that defines the new function for a user defined swissmap.
@@ -278,10 +280,10 @@ SWISSMAP_DEFINE_DELETE(name, K_t, V_t, hash_fn, eq_fn)
 
 /* Name: SWISSMAP_DEFINE_FUNCTIONS_DEFAULT
  * Description: Single macro that defines all functions for the default swissmap.
- * K_t is char*, swiss_djb2_hash is the hash and swiss_strcmp_wrapper is the comparison function.
+ * K_t is const char*, swiss_djb2_hash is the hash and swiss_strcmp_wrapper is the comparison function.
  * */
 #define SWISSMAP_DEFINE_FUNCTIONS_DEFAULT(name, V_t)	\
-SWISSMAP_DEFINE_FUNCTIONS(name, char*, V_t, swiss_djb2_hash, swiss_strcmp_wrapper)
+SWISSMAP_DEFINE_FUNCTIONS(name, const char*, V_t, swiss_djb2_hash, swiss_strcmp_wrapper)
 
 /* Name: SWISSMAP_DECLARE_FUNCTIONS
  * Description: Single macro that declares all functions for a user defined swissmap.
@@ -296,8 +298,8 @@ void	name##_delete(name* map, K_t key);
  * Description: Single macro that declares the default swissmap and its functions.
  * */
 #define SWISSMAP_DECLARE_DEFAULT(name, V_t)		\
-SWISSMAP_DECLARE(name, char*, V_t)			\
-SWISSMAP_DECLARE_FUNCTIONS(name, char*, V_t)
+SWISSMAP_DECLARE(name, const char*, V_t)		\
+SWISSMAP_DECLARE_FUNCTIONS(name, const char*, V_t)
 
 #ifdef TESTER
 
@@ -396,10 +398,10 @@ swiss_match_h2(const u8* ctrl, u8 h2, u64 offset)
 }
 
 /* Name: swiss_djb2_hash
- * Description: default hash when K_t is char*.
+ * Description: default hash when K_t is const char*.
  * */
 __always_inline u64
-swiss_djb2_hash(char* str)
+swiss_djb2_hash(const char* str)
 {
 	u64	hash = 5381;
 	s32	c;
@@ -411,10 +413,10 @@ swiss_djb2_hash(char* str)
 }
 
 /* Name: swiss_strcmp_wrapper
- * Description: default key comparison function when K_t is char*.
+ * Description: default key comparison function when K_t is const char*.
  * */
 __always_inline s32
-swiss_strcmp_wrapper(char* s1, char* s2)
+swiss_strcmp_wrapper(const char* s1, const char* s2)
 {
 	return s1 && s2 ? strcmp(s1, s2) == 0 : 0;
 }

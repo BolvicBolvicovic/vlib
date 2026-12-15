@@ -58,6 +58,20 @@ TEST_WITH_ARG(DynamicStringKey, _ss_arena)
 	}
 }
 
+TEST_WITH_ARG(ConstStringKey, _ss_arena)
+{
+	const char* key = "const key";
+	floatmap*   sm  = floatmap_new(_ss_arena, 16);
+
+	ASSERT_SUCCESS(floatmap_put(sm, key, 7));
+	ASSERT_EQ(*floatmap_get(sm, "const key"), 7.0f);
+	ASSERT_EQ(sm->size, 1);
+
+	floatmap_delete(sm, "const key");
+
+	ASSERT_FAILURE(floatmap_get(sm, key));
+}
+
 TEST_WITH_ARG(CtrlTailMirrorsHead, _ss_arena)
 {
 	arena_t*  arena = _ss_arena;
@@ -203,6 +217,7 @@ SETUP_SUITE()
 	swissmap   = floatmap_new(_ss_arena, 1);
 
 	TEST_INPUT_PTR(DynamicStringKey, _ss_arena);
+	TEST_INPUT_PTR(ConstStringKey, _ss_arena);
 	TEST_INPUT_PTR(CtrlTailMirrorsHead, _ss_arena);
 	TEST_INPUT_PTR(MissStopsAtEmptySlot, _ss_arena);
 	TEST_INPUT_PTR(PutAfterDeleteKeepsKeysUnique, _ss_arena);
