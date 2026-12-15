@@ -118,6 +118,8 @@ name##_new(arena_t* arena, u64 capacity)			\
  * Requires a hash function and a comparison function.
  * Checks each group starting by the one defined by h1 for a matching h2.
  * If match, returns a pointer to the value else returns a null pointer.
+ * The probing stops at the first group that has an EMPTY slot: an entry is only ever
+ * inserted past a group that has no EMPTY slot, and slots never become EMPTY again.
  * */
 #define SWISSMAP_DEFINE_GET(name, K_t, V_t, hash_fn, eq_fn)	\
 V_t*								\
@@ -145,7 +147,6 @@ name##_get(name* map, K_t key)					\
 		}						\
 								\
 		if (swiss_match_h2(map->ctrl, SWISS_EMPTY, group & mask))\
-		if (swiss_match_h2(map->ctrl, SWISS_DELETED, group & mask))\
 			return 0;				\
 								\
 		group = (group + SWISSMAP_GROUP_SIZE) & mask;	\
@@ -219,6 +220,7 @@ name##_put(name* map, K_t key, V_t value)			\
  * Description: macro that defines the delete function for a user defined swissmap.
  * Requires a hash function and a comparison function.
  * If match, sets the entry as SWISS_DELETED.
+ * The probing stops at the first group that has an EMPTY slot, like get.
  * */
 #define SWISSMAP_DEFINE_DELETE(name, K_t, V_t, hash_fn, eq_fn)	\
 void								\
@@ -249,7 +251,6 @@ name##_delete(name* map, K_t key)				\
 		}						\
 								\
 		if (swiss_match_h2(map->ctrl, SWISS_EMPTY, group & mask))\
-		if (swiss_match_h2(map->ctrl, SWISS_DELETED, group & mask))\
 			return;					\
 								\
 		group = (group + SWISSMAP_GROUP_SIZE) & mask;	\

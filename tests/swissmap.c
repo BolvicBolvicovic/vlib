@@ -86,11 +86,50 @@ TEST_WITH_ARG(CtrlTailMirrorsHead, _ss_arena)
 	}
 }
 
+TEST_WITH_ARG(MissStopsAtEmptySlot, _ss_arena)
+{
+	arena_t*  arena = _ss_arena;
+	floatmap* sm	= floatmap_new(arena, 64);
+	char*     keys[32];
+
+	for (u32 i = 0; i < 32; i++)
+	{
+		keys[i] = ARENA_PUSH_ARRAY(arena, char, 8);
+		keys[i][0] = 'm';
+		keys[i][1] = 'a' + i;
+		keys[i][2] = 0;
+	}
+
+	for (u32 i = 0; i < 16; i++)
+		floatmap_put(sm, keys[i], i);
+
+	for (u32 i = 0; i < 16; i += 3)
+		floatmap_delete(sm, keys[i]);
+
+	for (u32 i = 0; i < 16; i++)
+	{
+		if (i % 3 == 0)
+			ASSERT_FAILURE(floatmap_get(sm, keys[i]));
+		else
+		{
+			ASSERT_SUCCESS(floatmap_get(sm, keys[i]));
+			ASSERT_EQ(*floatmap_get(sm, keys[i]), (f32)i);
+		}
+	}
+
+	for (u32 i = 16; i < 32; i++)
+	{
+		ASSERT_FAILURE(floatmap_get(sm, keys[i]));
+		floatmap_delete(sm, keys[i]);
+	}
+}
+
 SETUP_SUITE()
 {
 	swissmap   = floatmap_new(_ss_arena, 1);
 
 	TEST_INPUT_PTR(DynamicStringKey, _ss_arena);
 	TEST_INPUT_PTR(CtrlTailMirrorsHead, _ss_arena);
+	TEST_INPUT_PTR(MissStopsAtEmptySlot, _ss_arena);
 	ASSERT_SUCCESS(swissmap);
 }
