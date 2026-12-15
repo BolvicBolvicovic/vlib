@@ -30,7 +30,9 @@
 
 /* Name: SWISSMAP_DECLARE
  * Description: The structure for the swissmap with the name, the key and value types decided by the user.
- * - ctrl	: control bytes array
+ * - ctrl	: control bytes array, capacity + SWISSMAP_GROUP_SIZE bytes long: the last
+ *		  SWISSMAP_GROUP_SIZE bytes mirror the first ones so that a group load
+ *		  starting near the end of the array never reads out of bounds
  * - keys	: keys array
  * - values	: values array
  * - capacity	: user defined maximal capacity for each array
@@ -60,9 +62,14 @@ u64	swiss_h1(u64 hash, u64 cap);
 u8	swiss_h2(u64 hash);
 
 /* Name: swiss_init_ctrl
- * Description: memset ctrl array with SWISS_EMPTY.
+ * Description: memset ctrl array (tail included) with SWISS_EMPTY.
  * */
 void	swiss_init_ctrl(u8* ctrl, u64 cap);
+
+/* Name: swiss_set_ctrl
+ * Description: sets ctrl[idx] and, if idx lies in the first group, its mirror in the tail.
+ * */
+void	swiss_set_ctrl(u8* ctrl, u64 cap, u64 idx, u8 val);
 
 /* Name: swiss_match_h2
  * Description: h2 is matched with 8 control bytes of the crtl array starting at offset.
@@ -95,7 +102,7 @@ name##_new(arena_t* arena, u64 capacity)			\
 								\
 	while (new_cap < capacity)				\
 		new_cap <<= 1;					\
-	map->ctrl	= ARENA_PUSH_ARRAY(arena, u8, new_cap);\
+	map->ctrl	= ARENA_PUSH_ARRAY(arena, u8, new_cap + SWISSMAP_GROUP_SIZE);\
 	map->keys	= ARENA_PUSH_ARRAY(arena, K_t, new_cap);\
 	map->values	= ARENA_PUSH_ARRAY(arena, V_t, new_cap);\
 	map->capacity	= new_cap;				\
@@ -195,7 +202,7 @@ name##_put(name* map, K_t key, V_t value)			\
 			s32	e	= __builtin_ctz(empty);	\
 			u64	idx	= (group + e) & mask;	\
 								\
-			map->ctrl[idx]	= h2;			\
+			swiss_set_ctrl(map->ctrl, map->capacity, idx, h2);\
 			map->keys[idx]	= key;			\
 			map->values[idx]= value;		\
 			map->size++;				\
@@ -234,7 +241,7 @@ name##_delete(name* map, K_t key)				\
 								\
 			if (eq_fn(map->keys[idx], key))		\
 			{					\
-				map->ctrl[idx] = SWISS_DELETED;	\
+				swiss_set_ctrl(map->ctrl, map->capacity, idx, SWISS_DELETED);\
 				return;				\
 			}					\
 								\
@@ -308,12 +315,24 @@ swiss_h2(u64 hash)
 }
 
 /* Name: swiss_init_ctrl
- * Description: memset ctrl array with SWISS_EMPTY.
+ * Description: memset ctrl array (tail included) with SWISS_EMPTY.
  * */
 __always_inline void
 swiss_init_ctrl(u8* ctrl, u64 cap)
 {
-	memset(ctrl, SWISS_EMPTY, cap);
+	memset(ctrl, SWISS_EMPTY, cap + SWISSMAP_GROUP_SIZE);
+}
+
+/* Name: swiss_set_ctrl
+ * Description: sets ctrl[idx] and, if idx lies in the first group, its mirror in the tail.
+ * */
+__always_inline void
+swiss_set_ctrl(u8* ctrl, u64 cap, u64 idx, u8 val)
+{
+	ctrl[idx] = val;
+
+	if (idx < SWISSMAP_GROUP_SIZE)
+		ctrl[cap + idx] = val;
 }
 
 /* Name: swiss_match_h2

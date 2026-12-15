@@ -56,10 +56,41 @@ TEST_WITH_ARG(DynamicStringKey, _ss_arena)
 	}
 }
 
+TEST_WITH_ARG(CtrlTailMirrorsHead, _ss_arena)
+{
+	arena_t*  arena = _ss_arena;
+	floatmap* sm	= floatmap_new(arena, 32);
+	char*     keys[24];
+
+	ASSERT_EQ(sm->capacity, 32);
+
+	for (u32 i = 0; i < 24; i++)
+	{
+		keys[i] = ARENA_PUSH_ARRAY(arena, char, 8);
+		keys[i][0] = 'k';
+		keys[i][1] = 'a' + i;
+		keys[i][2] = 0;
+		floatmap_put(sm, keys[i], i);
+	}
+
+	for (u32 i = 0; i < 24; i += 2)
+		floatmap_delete(sm, keys[i]);
+
+	for (u32 i = 0; i < SWISSMAP_GROUP_SIZE; i++)
+		ASSERT_EQ(sm->ctrl[sm->capacity + i], sm->ctrl[i]);
+
+	for (u32 i = 1; i < 24; i += 2)
+	{
+		ASSERT_SUCCESS(floatmap_get(sm, keys[i]));
+		ASSERT_EQ(*floatmap_get(sm, keys[i]), (f32)i);
+	}
+}
+
 SETUP_SUITE()
 {
 	swissmap   = floatmap_new(_ss_arena, 1);
 
 	TEST_INPUT_PTR(DynamicStringKey, _ss_arena);
+	TEST_INPUT_PTR(CtrlTailMirrorsHead, _ss_arena);
 	ASSERT_SUCCESS(swissmap);
 }
