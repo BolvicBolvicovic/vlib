@@ -4,6 +4,8 @@
 #include "arena.h"
 #include "c_types.h"
 
+#include <stdbool.h>
+
 // Note: Vectorization based on architecture.
 #if defined(__SSE2__)
 #include <emmintrin.h>
@@ -162,10 +164,11 @@ name##_get(name* map, K_t key)					\
  * Checks each group starting by the one defined by h1 for a matching h2 until a group
  * has an EMPTY slot (the key cannot be further). If match, updates the value.
  * Else the entry goes in the first EMPTY or DELETED slot met on the way.
- * If the table is full and a new key wants to be added, does nothing.
+ * Returns true if the entry was added or updated, false if the table is full and the
+ * key is new (nothing is done in that case).
  * */
 #define SWISSMAP_DEFINE_PUT(name, K_t, V_t, hash_fn, eq_fn)	\
-void								\
+bool								\
 name##_put(name* map, K_t key, V_t value)			\
 {								\
 	u64	hash	= hash_fn(key);				\
@@ -187,7 +190,7 @@ name##_put(name* map, K_t key, V_t value)			\
 			if (eq_fn(map->keys[idx], key))		\
 			{					\
 				map->values[idx] = value;	\
-				return;				\
+				return true;			\
 			}					\
 								\
 			m &= m - 1;				\
@@ -211,18 +214,20 @@ name##_put(name* map, K_t key, V_t value)			\
 	while (group != start);					\
 								\
 	if (slot == map->capacity)				\
-		return;						\
+		return false;					\
 								\
 	swiss_set_ctrl(map->ctrl, map->capacity, slot, h2);	\
 	map->keys[slot]		= key;				\
 	map->values[slot]	= value;			\
 	map->size++;						\
+								\
+	return true;						\
 }
 
 /* Name: SWISSMAP_DEFINE_DELETE
  * Description: macro that defines the delete function for a user defined swissmap.
  * Requires a hash function and a comparison function.
- * If match, sets the entry as SWISS_DELETED.
+ * If match, sets the entry as SWISS_DELETED and decrements size.
  * The probing stops at the first group that has an EMPTY slot, like get.
  * */
 #define SWISSMAP_DEFINE_DELETE(name, K_t, V_t, hash_fn, eq_fn)	\
@@ -247,6 +252,7 @@ name##_delete(name* map, K_t key)				\
 			if (eq_fn(map->keys[idx], key))		\
 			{					\
 				swiss_set_ctrl(map->ctrl, map->capacity, idx, SWISS_DELETED);\
+				map->size--;			\
 				return;				\
 			}					\
 								\
@@ -282,7 +288,7 @@ SWISSMAP_DEFINE_FUNCTIONS(name, char*, V_t, swiss_djb2_hash, swiss_strcmp_wrappe
  * */
 #define SWISSMAP_DECLARE_FUNCTIONS(name, K_t, V_t)	\
 name*	name##_new(arena_t* arena, u64 capacity);	\
-void	name##_put(name* map, K_t key, V_t value);	\
+bool	name##_put(name* map, K_t key, V_t value);	\
 V_t*	name##_get(name* map, K_t key);			\
 void	name##_delete(name* map, K_t key);
 

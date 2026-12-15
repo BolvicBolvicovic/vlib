@@ -44,7 +44,9 @@ TEST_WITH_ARG(DynamicStringKey, _ss_arena)
 		char*	key = ARENA_PUSH_ARRAY(arena, char, 5);
 
 		memcpy(key, literal, 5);
-		floatmap_put(sm, key, (f64)i);
+		bool	added = floatmap_put(sm, key, (f64)i);
+
+		ASSERT_EQ(added, i != sm_cap);
 
 		if (i == sm_cap)
 			ASSERT_FAILURE(floatmap_get(sm, literal));
@@ -139,11 +141,17 @@ TEST_WITH_ARG(PutAfterDeleteKeepsKeysUnique, _ss_arena)
 		floatmap_put(sm, keys[i], i);
 	}
 
+	ASSERT_EQ(sm->size, 64);
+
 	for (u32 i = 0; i < 64; i += 2)
 		floatmap_delete(sm, keys[i]);
 
+	ASSERT_EQ(sm->size, 32);
+
 	for (u32 i = 1; i < 64; i += 2)
 		floatmap_put(sm, keys[i], i + 100);
+
+	ASSERT_EQ(sm->size, 32);
 
 	for (u32 i = 1; i < 64; i += 2)
 		ASSERT_EQ(*floatmap_get(sm, keys[i]), (f32)(i + 100));
@@ -153,6 +161,41 @@ TEST_WITH_ARG(PutAfterDeleteKeepsKeysUnique, _ss_arena)
 
 	for (u32 i = 1; i < 64; i += 2)
 		ASSERT_FAILURE(floatmap_get(sm, keys[i]));
+
+	ASSERT_EQ(sm->size, 0);
+
+	floatmap_delete(sm, keys[1]);
+
+	ASSERT_EQ(sm->size, 0);
+}
+
+TEST_WITH_ARG(FullTableRejectsNewKeys, _ss_arena)
+{
+	arena_t*  arena = _ss_arena;
+	floatmap* sm	= floatmap_new(arena, 16);
+	char*     keys[17];
+
+	for (u32 i = 0; i < 17; i++)
+	{
+		keys[i] = ARENA_PUSH_ARRAY(arena, char, 8);
+		keys[i][0] = 'f';
+		keys[i][1] = 'a' + i;
+		keys[i][2] = 0;
+	}
+
+	for (u32 i = 0; i < 16; i++)
+		ASSERT_SUCCESS(floatmap_put(sm, keys[i], i));
+
+	ASSERT_EQ(sm->size, 16);
+	ASSERT_FAILURE(floatmap_put(sm, keys[16], 16));
+	ASSERT_SUCCESS(floatmap_put(sm, keys[3], 33));
+	ASSERT_EQ(*floatmap_get(sm, keys[3]), 33.0f);
+	ASSERT_EQ(sm->size, 16);
+
+	floatmap_delete(sm, keys[5]);
+
+	ASSERT_SUCCESS(floatmap_put(sm, keys[16], 16));
+	ASSERT_EQ(sm->size, 16);
 }
 
 SETUP_SUITE()
@@ -163,5 +206,6 @@ SETUP_SUITE()
 	TEST_INPUT_PTR(CtrlTailMirrorsHead, _ss_arena);
 	TEST_INPUT_PTR(MissStopsAtEmptySlot, _ss_arena);
 	TEST_INPUT_PTR(PutAfterDeleteKeepsKeysUnique, _ss_arena);
+	TEST_INPUT_PTR(FullTableRejectsNewKeys, _ss_arena);
 	ASSERT_SUCCESS(swissmap);
 }
