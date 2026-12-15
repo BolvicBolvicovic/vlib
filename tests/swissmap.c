@@ -72,6 +72,51 @@ TEST_WITH_ARG(ConstStringKey, _ss_arena)
 	ASSERT_FAILURE(floatmap_get(sm, key));
 }
 
+TEST_WITH_ARG(Iteration, _ss_arena)
+{
+	arena_t*  arena = _ss_arena;
+	floatmap* sm	= floatmap_new(arena, 32);
+	char*     keys[20];
+	bool      seen[20] = {0};
+	u32       count    = 0;
+
+	for (u32 i = 0; i < 20; i++)
+	{
+		keys[i] = ARENA_PUSH_ARRAY(arena, char, 8);
+		keys[i][0] = 'i';
+		keys[i][1] = 'a' + i;
+		keys[i][2] = 0;
+		floatmap_put(sm, keys[i], i);
+	}
+
+	for (u32 i = 0; i < 20; i += 4)
+		floatmap_delete(sm, keys[i]);
+
+	SWISSMAP_FOREACH(sm, it)
+	{
+		u32 i = (u32)sm->values[it];
+
+		ASSERT_EQ(sm->keys[it] == keys[i], true);
+		ASSERT_EQ(seen[i], false);
+		seen[i] = true;
+		count++;
+	}
+
+	ASSERT_EQ(count, sm->size);
+
+	for (u32 i = 0; i < 20; i++)
+		ASSERT_EQ(seen[i], i % 4 != 0);
+
+	count = 0;
+
+	floatmap* empty = floatmap_new(arena, 16);
+
+	SWISSMAP_FOREACH(empty, it)
+		count++;
+
+	ASSERT_EQ(count, 0);
+}
+
 TEST_WITH_ARG(CtrlTailMirrorsHead, _ss_arena)
 {
 	arena_t*  arena = _ss_arena;
@@ -218,6 +263,7 @@ SETUP_SUITE()
 
 	TEST_INPUT_PTR(DynamicStringKey, _ss_arena);
 	TEST_INPUT_PTR(ConstStringKey, _ss_arena);
+	TEST_INPUT_PTR(Iteration, _ss_arena);
 	TEST_INPUT_PTR(CtrlTailMirrorsHead, _ss_arena);
 	TEST_INPUT_PTR(MissStopsAtEmptySlot, _ss_arena);
 	TEST_INPUT_PTR(PutAfterDeleteKeepsKeysUnique, _ss_arena);

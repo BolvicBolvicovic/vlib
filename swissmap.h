@@ -75,6 +75,22 @@ void	swiss_init_ctrl(u8* ctrl, u64 cap);
  * */
 void	swiss_set_ctrl(u8* ctrl, u64 cap, u64 idx, u8 val);
 
+/* Name: swiss_next
+ * Description: index of the first occupied slot at or after idx, or cap if there is none.
+ * */
+u64	swiss_next(const u8* ctrl, u64 cap, u64 idx);
+
+/* Name: SWISSMAP_FOREACH
+ * Description: iterates over the occupied slots of a map in slot order (not insertion order).
+ * idx is the name of the u64 slot index declared by the macro: map->keys[idx] and
+ * map->values[idx] are the entry. map is evaluated several times and must not be
+ * modified during the iteration.
+ * */
+#define SWISSMAP_FOREACH(map, idx)					\
+	for (u64 idx = swiss_next((map)->ctrl, (map)->capacity, 0);	\
+	     idx < (map)->capacity;					\
+	     idx = swiss_next((map)->ctrl, (map)->capacity, idx + 1))
+
 /* Name: swiss_match_h2
  * Description: h2 is matched with 8 control bytes of the crtl array starting at offset.
  * The nth index of the matching byte is returned under the form of a mask
@@ -345,6 +361,19 @@ swiss_set_ctrl(u8* ctrl, u64 cap, u64 idx, u8 val)
 
 	if (idx < SWISSMAP_GROUP_SIZE)
 		ctrl[cap + idx] = val;
+}
+
+/* Name: swiss_next
+ * Description: index of the first occupied slot at or after idx, or cap if there is none.
+ * */
+__always_inline u64
+swiss_next(const u8* ctrl, u64 cap, u64 idx)
+{
+	// Note: SWISS_EMPTY and SWISS_DELETED both have the high bit set, h2 never has.
+	while (idx < cap && (ctrl[idx] & SWISS_EMPTY))
+		idx++;
+
+	return idx;
 }
 
 /* Name: swiss_match_h2
