@@ -92,7 +92,7 @@ u64	swiss_next(const u8* ctrl, u64 cap, u64 idx);
 	     idx = swiss_next((map)->ctrl, (map)->capacity, idx + 1))
 
 /* Name: swiss_match_h2
- * Description: h2 is matched with 8 control bytes of the crtl array starting at offset.
+ * Description: h2 is matched with 16 control bytes (SWISSMAP_GROUP_SIZE) of the ctrl array starting at offset.
  * The nth index of the matching byte is returned under the form of a mask
  * with the nth bit set matching the nth index.
  * If SSE2 is available, this can be done for 16 bytes in 3 instructions.
@@ -377,7 +377,7 @@ swiss_next(const u8* ctrl, u64 cap, u64 idx)
 }
 
 /* Name: swiss_match_h2
- * Description: h2 is matched with 8 control bytes of the crtl array starting at offset.
+ * Description: h2 is matched with 16 control bytes (SWISSMAP_GROUP_SIZE) of the ctrl array starting at offset.
  * The nth index of the matching byte is returned under the form of a mask
  * with the nth bit set matching the nth index.
  * If SSE2 is available, this can be done for 16 bytes in 3 instructions.
